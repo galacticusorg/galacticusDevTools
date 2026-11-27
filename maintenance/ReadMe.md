@@ -2,6 +2,24 @@
 
 Housekeeping tools for a Galacticus checkout and its CI/CD outputs.
 
+### `backfillBuildProfileHistory.py`
+
+Reconstructs a build history (`dev/bench/meta/buildProfileHistory.json` on
+gh-pages, displayed by `buildProfileHistory.html`) from every old version of
+the build profile page, `dev/bench/meta/buildProfile.html`, in the history of
+the `gh-pages` branch. Each page is attributed to the last first-parent master
+commit before it was published. The records are marked `approximate`, since
+the old pages measured build time, peak memory and costs from long tasks only.
+Used once, to seed the history when it was introduced; kept in case the
+history needs to be rebuilt.
+
+```
+./backfillBuildProfileHistory.py [--ghPages origin/gh-pages] [--master origin/master] <galacticusCheckout> <output.json>
+```
+
+The checkout needs both refs fetched (`git fetch origin gh-pages master`) and
+a `scripts/build/buildProfiler.py` new enough to provide `describe_command()`.
+
 ### `GPLerize.py`
 
 Adds (or refreshes) the standard Galacticus GPL header on every Fortran
@@ -44,7 +62,10 @@ manifest, threshold sidecar, and `buildGhPagesIndex.py` indexer are taken from
 there and the indexer is run automatically; otherwise the manifest is fetched
 from upstream master, the indexer step is skipped, and the script prints the
 command needed to regenerate the index manually. Each touched per-metric page
-is opened in the default browser at the end of the run.
+is opened in the default browser at the end of the run. A build summary in the
+artifacts is added to the local copy of the build history
+(`dev/bench/meta/buildProfileHistory.json`), when `GALACTICUS_EXEC_PATH` points
+at a checkout that has `scripts/build/buildProfileHistory.py`.
 
 ```
 ./retrieveGHPagesArtifacts.sh <runID>

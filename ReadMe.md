@@ -74,6 +74,7 @@ The tools are grouped by purpose into the directories below. Each directory's
 
 ### [`maintenance/`](maintenance/ReadMe.md) — maintenance
 
+* `backfillBuildProfileHistory.py` — Reconstructs the build history from the old build profile pages on `gh-pages`.
 * `GPLerize.py` — Adds or refreshes the GPL header on Fortran and C/C++ source files.
 * `migrateAllParameterFiles.py` — Migrates every bundled parameter file to the current schema.
 * `retrieveGHPagesArtifacts.sh` — Merges a CI run's metric artifacts into a local `gh-pages` checkout for preview.
