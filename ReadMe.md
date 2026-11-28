@@ -77,6 +77,7 @@ The tools are grouped by purpose into the directories below. Each directory's
 * `GPLerize.py` — Adds or refreshes the GPL header on Fortran and C/C++ source files.
 * `migrateAllParameterFiles.py` — Migrates every bundled parameter file to the current schema.
 * `retrieveGHPagesArtifacts.sh` — Merges a CI run's metric artifacts into a local `gh-pages` checkout for preview.
+* `buildRollup.py` — Builds, opens and verifies a rollup pull request, so that several pull requests share one run of the full CI suite.
 
 ### [`debugging/`](debugging/ReadMe.md) — debugging, testing and profiling
 

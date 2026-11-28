@@ -56,8 +56,14 @@ before using or changing one. The top-level `ReadMe.md` is an index of them all.
 - Prefer the Python standard library plus numpy/scipy/h5py/lxml (which a
   Galacticus environment already has). Name any other requirement in the
   tool's `ReadMe.md` section.
-- If a tool has tests, as `codeAudits/auditLoop/tests/` does, run them after a
-  change (`python3 -m pytest <dir>`).
+- If a tool has tests, as `codeAudits/auditLoop/tests/` and
+  `maintenance/tests/` do, run them after a change (`python3 -m pytest <dir>`).
+  The *Tests* workflow (`.github/workflows/tests.yml`) runs every test in the
+  repository, with `python -m pytest` from its root, for each pull request and
+  each push to `master`. A new test is run by it if its file is named
+  `test_*.py`; it must need nothing beyond git, pytest and the Python standard
+  library, since the workflow installs nothing else and has no Galacticus
+  checkout, network access or credentials to offer.
 - Use US English spelling throughout, as Galacticus does.
 
 ## Commits and pull requests
