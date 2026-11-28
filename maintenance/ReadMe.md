@@ -52,3 +52,61 @@ is opened in the default browser at the end of the run.
 
 Run from a directory with the `gh-pages` branch of Galacticus checked out.
 Requires the GitHub CLI (`gh`).
+
+### `buildRollup.py`
+
+Builds, opens and verifies a *rollup* pull request for Galacticus. Galacticus'
+CI/CD runs in tiers: a pull request runs a cheap subset of the tests, and the
+merge queue admits only content for which the full suite has passed (see
+"Getting a change onto `master`" in the Galacticus developer guide). A rollup
+lets several pull requests share one run of the full suite: it is a branch cut
+from `master`, with each pull request's branch merged into it by a merge
+commit, whose own pull request runs the full suite and is then queued. Merging
+it marks the pull requests which it contains as merged.
+
+```
+./buildRollup.py list   [PR ...]      # what would be rolled up, and whether it merges cleanly
+./buildRollup.py build  [PR ...]      # merge them onto master in a separate worktree, and check the result
+./buildRollup.py open                 # push the rollup, open its pull request, and start the full suite
+./buildRollup.py verify <rollup PR>   # once it has merged: did every pull request in it reach master?
+```
+
+With no pull request numbers, the open pull requests labeled `ci:rollup` are
+used, in order of their numbers. A pull request is left out if its own CI/CD
+run has not passed (a draft's never has, since a draft runs nothing) unless
+`--include-unpassed` is given.
+
+* `list` changes nothing: it reports each candidate's CI/CD state, and merges
+  them in turn without touching any working tree, to show which would conflict.
+* `build` makes a new worktree (`<repository>-rollup`, or `--worktree`) on a new
+  branch (`rollup/<date>`, or `--branch`), so the checkout which it is run from
+  is not disturbed. Each pull request is merged with `git merge --no-ff`, never
+  squashed or rebased. If one conflicts, the merge is left in progress: resolve
+  it in the worktree, commit, and run the same command again with `--continue`.
+  `--continue` also merges `master` in if it has moved, and picks up new commits
+  of pull requests already merged. The merged tree is then checked (the
+  whole-repository `pytest` run and the audits which Galacticus' `AGENTS.md`
+  lists under "Before you push"; `--skip-checks` omits them), and the tier
+  which the planner would give it, and the key of its content, are printed.
+  Nothing is pushed.
+* `open` refuses if `master` has moved since the build (a run of it would test
+  content which the merge queue will not form). It asks for confirmation, as it
+  starts about 100 runner-hours of tests (`--yes` answers for you: use it only
+  when asked to start the run). It then pushes the branch, opens the pull
+  request as a draft, adds the `ci:full` label, and marks it ready for review,
+  in that order: a label is read when a run begins, and adding one begins no
+  run.
+* `verify` checks, after the rollup has merged, that each pull request in it is
+  marked as merged and that its head commit is in `master`. One pushed to after
+  the rollup was built is not, and is reported.
+
+Run it from a Galacticus checkout, or name one with `--repository` (the default
+is `GALACTICUS_EXEC_PATH`, then the current directory). Requires git 2.38 or
+later and the GitHub CLI (`gh`), logged in. GitHub is reached through its REST
+API (`gh api`), which is all that some environments allow; marking the pull
+request ready for review is the one step which needs `gh pr ready`, and where
+that fails the script says so and leaves the step to be done by hand.
+
+Its tests (`python3 -m pytest maintenance/tests`) use a stand-in repository and
+a stand-in for `gh` (`tests/fakeGh.py`), so they need neither a Galacticus
+checkout nor a network.
