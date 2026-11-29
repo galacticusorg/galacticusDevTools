@@ -36,12 +36,13 @@ AUDIT_REFUSE_HOSTS="login*"
 # 20:00 in summer (PDT). 18:00 stops an hour before it in winter and two in summer. The usage
 # gate takes the reset time from the usage data itself, so only this hard stop needs it.
 AUDIT_STOP_AT=18:00
-AUDIT_HOURS=12
+AUDIT_HOURS=17
 
-# Usage gate. Do not start unless the weekly reset is within 14 h (catches a moved reset
-# day) and at least 10% of the allowance is free below the ceiling. For a run on another day
+# Usage gate. Do not start unless the weekly reset is within 19 h (a 01:47 start is 17.2 h
+# before a 19:00 reset, 18.2 h before a 20:00 one; a moved reset day is caught) and at least
+# 10% of the allowance is free below the ceiling. For a run on another day
 # (a trial), drop --require-reset-within-hours.
-AUDIT_PREFLIGHT_ARGS="--min-headroom 10 --require-reset-within-hours 14"
+AUDIT_PREFLIGHT_ARGS="--min-headroom 10 --require-reset-within-hours 19"
 # Options for every usageGate.py call (the reserve curve, the five-hour ceiling, the forecast
 # safety factor; see usageGate.py --help). Empty means the defaults: a ceiling of 80% until
 # 12 h before the reset, rising to 95% at 3 h before it.
