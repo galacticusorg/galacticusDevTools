@@ -1,5 +1,6 @@
-# Weekly unattended Galacticus audit, Saturday morning, ending before the Saturday-evening
-# usage reset (19:00 PST / 20:00 PDT; AUDIT_STOP_AT=18:00 in the config).
+# Weekly unattended Galacticus audit, from early Saturday morning until before the
+# Saturday-evening usage reset (19:00 PST / 20:00 PDT; AUDIT_STOP_AT=18:00 in the config).
+# Starting at 01:47 gives about 16 hours; the usage gate keeps it under the weekly ceiling.
 # Install with `scrontab -e` and paste these lines (adjust the partition, resources and path).
 # The job's allocation is where builds and models run, so size it as for an interactive job:
 # about -j24 per 128 GB (machines.md).
@@ -7,9 +8,9 @@
 #SCRON --job-name=galacticus-audit
 #SCRON --cpus-per-task=32
 #SCRON --mem=128G
-#SCRON --time=13:00:00
+#SCRON --time=17:00:00
 #SCRON --output=/scratch/abenson/auditwork/runs/scron-%j.out
 # (scrontab runs the command line as given. To start a run by hand as a batch job, use
 #  sbatch <same options> --wrap "<full path to runAudit.sh>"; a plain `sbatch runAudit.sh`
 #  runs a copy from Slurm's spool directory, which can not find the tools beside it.)
-47 6 * * 6 $HOME/galacticusDevTools/codeAudits/auditLoop/runAudit.sh
+47 1 * * 6 $HOME/galacticusDevTools/codeAudits/auditLoop/runAudit.sh

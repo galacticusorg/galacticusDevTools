@@ -3,7 +3,7 @@
 iteration, without using up the weekly plan allowance before it resets.
 
     usageGate.py status
-    usageGate.py preflight [--min-headroom 10] [--require-reset-within-hours 14]
+    usageGate.py preflight [--min-headroom 10] [--require-reset-within-hours 19]
     usageGate.py mark  --session ID [--label TEXT]
     usageGate.py check --session ID
     usageGate.py wait-five-hour

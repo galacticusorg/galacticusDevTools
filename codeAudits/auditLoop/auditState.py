@@ -383,9 +383,24 @@ def sync_by_pr(arguments, root, fields, body):
         print("{}: {}".format(fields["id"], description))
 
 
+def stack_base(repo, fields, by_id, default):
+    """What a staged fix is measured against: the branch of the finding it is stacked on
+    (`depends_on`) when that branch is in the checkout, else the base. Measuring a stacked
+    fix against master would count its parent's changes as its own."""
+    for parent_id in fields.get("depends_on") or []:
+        parent = by_id.get(parent_id)
+        branch = (parent or {}).get("branch")
+        if branch and parent.get("status") not in ("merged", "rejected", "superseded") and \
+                common.git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch,
+                           check=False).returncode == 0:
+            return branch
+    return default
+
+
 def command_sync(arguments):
     root = common.state_dir(arguments.state)
     findings, problems = common.list_findings(root)
+    by_id = {fields.get("id"): fields for fields, _ in findings}
     for problem in problems:
         print("warning: " + problem)
     for fields, body in findings:
@@ -410,7 +425,7 @@ def command_sync(arguments):
         head = exists.stdout.strip()[:10]
         if fields.get("head") != head:
             changes.append(("head", head))
-        counts = diff_lines(arguments.repo, arguments.base, branch)
+        counts = diff_lines(arguments.repo, stack_base(arguments.repo, fields, by_id, arguments.base), branch)
         if fields.get("diff_lines") != counts:
             changes.append(("diff_lines", counts))
         mismatch = complexity_mismatch(dict(fields, diff_lines=counts))

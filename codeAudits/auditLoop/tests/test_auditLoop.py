@@ -736,3 +736,28 @@ def test_list_fix_pending_findings(state):
     run("auditState.py", "finding", "set", pending, "fix_pending=false")
     assert json.loads(run("auditState.py", "finding", "list", "--fix-pending", "--json").stdout) == []
     assert other
+
+
+def test_sync_measures_stacked_fix_against_its_parent(repo, state):
+    base = subprocess.run(["git", "-C", repo, "rev-parse", "master"], stdout=subprocess.PIPE,
+                          universal_newlines=True).stdout.strip()
+    git(repo, "checkout", "-q", "-b", "audit/F-0001-parent")
+    with open(os.path.join(repo, "source/cooling/cole2000.F90"), "a") as stream:
+        stream.write("".join("! parent {}\n".format(number) for number in range(50)))
+    git(repo, "commit", "-q", "-am", "parent fix")
+    git(repo, "checkout", "-q", "-b", "audit/F-0002-child")
+    with open(os.path.join(repo, "source/cooling/multiplier.F90"), "a") as stream:
+        stream.write("! child 1\n! child 2\n")
+    git(repo, "commit", "-q", "-am", "child fix")
+    git(repo, "checkout", "-q", "master")
+    parent = run("auditState.py", "finding", "new", "--title", "p", "--severity", "low", "--category", "docs",
+                 "--file", "a").stdout.strip()
+    child = run("auditState.py", "finding", "new", "--title", "c", "--severity", "low", "--category", "docs",
+                "--file", "b").stdout.strip()
+    run("auditState.py", "finding", "set", parent, "status=ready-for-review", "branch=audit/F-0001-parent",
+        "base=" + base[:10])
+    run("auditState.py", "finding", "set", child, "status=ready-for-review", "branch=audit/F-0002-child",
+        "base=" + base[:10], "depends_on=" + parent)
+    run("auditState.py", "sync", "--repo", repo, "--base", "master")
+    assert common.load_finding(state, parent)[0]["diff_lines"] == {"source": 50, "tests": 0}
+    assert common.load_finding(state, child)[0]["diff_lines"] == {"source": 2, "tests": 0}

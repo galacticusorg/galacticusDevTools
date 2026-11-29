@@ -105,7 +105,8 @@ unchanged, it does not start.
    19:00 PST, two before 20:00 PDT) or `AUDIT_HOURS` from now, whichever comes first.
 2. It fetches origin.
 3. It runs `usageGate.py preflight`, and does not start unless the weekly reset is within
-   14 hours and at least 10% is free below the ceiling.
+   19 hours (the template's setting, for a 01:47 start) and at least 10% is free below the
+   ceiling.
 4. It runs Claude Code sessions ("segments") with the skill in `run` mode.
 
 Each segment ends by writing a done file whose first line is one of:
