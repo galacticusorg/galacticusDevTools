@@ -12,8 +12,9 @@ requests which it contains as merged.
     buildRollup.py open                   push the rollup, open its pull request, and start the full suite
     buildRollup.py verify <rollup PR>     once it has merged, check that every pull request in it reached master
 
-With no pull request numbers, the open pull requests which carry the `ci:rollup` label are used. Nothing is pushed, and no pull
-request is opened, until `open` (or `build --open`) is run and confirmed: that starts a run of about 100 runner-hours.
+With no pull request numbers, the open pull requests which carry the `ci:rollup` label are used; `--exclude <PR>` leaves one
+of them out (one whose merge conflicts in a way that needs a compile to resolve, say). Nothing is pushed, and no pull request
+is opened, until `open` (or `build --open`) is run and confirmed: that starts a run of about 100 runner-hours.
 
 Run it from a Galacticus checkout (or pass `--repository`). Requires git 2.38 or later and the GitHub CLI (`gh`), logged in.
 GitHub is reached through its REST API (`gh api`), which is all that some environments allow. The one exception is marking the
@@ -138,11 +139,15 @@ def select(options):
         if len(issues) == 100:
             print(f"Note: only the first 100 open issues labeled `{options.label}` were read.")
         numbers = sorted(issue["number"] for issue in issues if "pull_request" in issue)
+    for number in sorted(set(options.exclude) - set(numbers)):
+        print(f"Note: #{number} was excluded, but is not among the pull requests chosen.")
     pulls = [pull_request(options, number) for number in numbers]
     for pull in pulls:
         pull["gate"] = gate_state(options, pull)
         pull["reason"] = None
-        if pull["state"] != "OPEN":
+        if pull["number"] in options.exclude:
+            pull["reason"] = "it was excluded with `--exclude`"
+        elif pull["state"] != "OPEN":
             pull["reason"] = f"it is {pull['state'].lower()}"
         elif pull["gate"] != "passed" and not options.include_unpassed:
             pull["reason"] = {"draft": "it is a draft, so none of its tests have run",
@@ -312,6 +317,13 @@ def command_build(options):
         raise Failure("No pull request is left to roll up.")
     path, branch = prepare_worktree(options)
     print(f"Rollup branch `{branch}` in {path}.")
+    merged = sorted(set(options.exclude) & set(contained(path, options)))
+    if merged:
+        # A merge can not be taken back out of the rollup without rewriting its history, which the pull requests merged
+        # after it depend on.
+        raise Failure(f"{series(merged)} {'is' if len(merged) == 1 else 'are'} already merged into the rollup in {path}, so "
+                      f"can not be excluded from it. To leave {'it' if len(merged) == 1 else 'them'} out, start the rollup "
+                      f"again: `git worktree remove {path}`, delete the branch `{branch}`, and build with `--exclude`.")
     if not is_ancestor(path, base_ref(options), "HEAD"):
         print(f"{options.base} has moved since the rollup was begun: merging it in.")
         merge(path, base_ref(options), f"chore(merge): bring {options.base} into the rollup", options.base)
@@ -473,6 +485,8 @@ def main(arguments=None):
     chosen.add_argument("--label", default=LABEL_ROLLUP, help=f"the label which selects pull requests (default: {LABEL_ROLLUP})")
     chosen.add_argument("--include-unpassed", action="store_true",
                         help="include pull requests whose own CI/CD run has not passed (drafts among them)")
+    chosen.add_argument("--exclude", action="append", type=int, default=[], metavar="PR",
+                        help="leave this pull request out, whatever its label (may be given more than once)")
     placed = argparse.ArgumentParser(add_help=False)
     placed.add_argument("--worktree", help="the directory of the rollup's worktree (default: <repository>-rollup)")
     placed.add_argument("--yes", action="store_true", help="do not ask before pushing and starting the full suite")
