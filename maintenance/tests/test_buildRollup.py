@@ -269,6 +269,22 @@ def test_checks_of_the_merged_tree(world):
     assert "Checking" not in world.run("build", "--continue", "--skip-checks")
 
 
+def test_the_python_tests_show_their_output_as_they_run(world):
+    # The output of pytest itself (here its count of tests, and on failure the name of the failing one) comes between the line
+    # announcing the check and its result, and is not repeated after a failure.
+    world.advance_master({"pytest.ini": "[pytest]\n", "test_a.py": "def test_a():\n    assert True\n"})
+    world.pull(1, {"a.txt": "ONE\ntwo\nthree\n"})
+    output = world.run("build")
+    announced, result = output.index("Checking Python tests (its output follows):"), output.index("Checking Python tests... passed")
+    assert announced < output.index("1 passed") < result
+    world.pull(2, {"test_b.py": "def test_b():\n    assert False\n"})
+    output = world.run("build", "--continue", status=3)
+    result = output.index("Checking Python tests... FAILED (see its output above)")
+    assert output.index("Checking Python tests (its output follows):") < output.index("FAILED test_b.py::test_b") < result
+    assert output.count("FAILED test_b.py::test_b") == 1
+    assert "These checks failed: Python tests." in output
+
+
 def test_open_needs_confirmation(world):
     world.pull(1, {"a.txt": "ONE\ntwo\nthree\n"})
     world.run("build")

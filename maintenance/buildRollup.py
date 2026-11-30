@@ -45,14 +45,18 @@ SUBJECT_PATTERN = re.compile(r"^chore\(merge\): bring #(\d+) \(")
 # The REST endpoints used. `gh api` fills in `{owner}` and `{repo}` from the checkout (or from `--repo`).
 API = "repos/{owner}/{repo}/"
 # The checks made of the merged tree before it is offered for a pull request: a name, a command (run from the root of the
-# worktree, with `GALACTICUS_EXEC_PATH` set to it), and a file which must exist there for the check to apply.
+# worktree, with `GALACTICUS_EXEC_PATH` set to it), a file which must exist there for the check to apply, and whether the
+# check's output is shown as it runs. That is done for the Python tests, which take some minutes: shown only once they had
+# finished, they could not be told from a stall.
 CHECKS = (
-    ("Python tests", [sys.executable, "-m", "pytest", "-q"], "pytest.ini"),
-    ("documentation blocks", [sys.executable, "scripts/aux/docBlockAudit.py", "--check"], "scripts/aux/docBlockAudit.py"),
-    ("test markers", [sys.executable, "scripts/aux/auditTestMarkers.py", "--check"], "scripts/aux/auditTestMarkers.py"),
+    ("Python tests", [sys.executable, "-m", "pytest", "-q"], "pytest.ini", True),
+    ("documentation blocks", [sys.executable, "scripts/aux/docBlockAudit.py", "--check"], "scripts/aux/docBlockAudit.py",
+     False),
+    ("test markers", [sys.executable, "scripts/aux/auditTestMarkers.py", "--check"], "scripts/aux/auditTestMarkers.py", False),
     ("contributor markers", [sys.executable, "scripts/doc/extractContributors.py", "--check"],
-     "scripts/doc/extractContributors.py"),
-    ("revision stamps", [sys.executable, "scripts/aux/auditRevisions.py", "--check"], "scripts/aux/auditRevisions.py"),
+     "scripts/doc/extractContributors.py", False),
+    ("revision stamps", [sys.executable, "scripts/aux/auditRevisions.py", "--check"], "scripts/aux/auditRevisions.py",
+     False),
 )
 EXIT_CONFLICT = 2
 EXIT_CHECKS = 3
@@ -264,8 +268,18 @@ def run_checks(path):
     """Run the checks which apply to the tree at `path`. Return the names of those which failed."""
     failed = []
     environment = dict(os.environ, GALACTICUS_EXEC_PATH=path)
-    for name, command, needs in CHECKS:
+    for name, command, needs, stream in CHECKS:
         if not os.path.exists(os.path.join(path, needs)):
+            continue
+        if stream:
+            # The check writes straight to this process's own output, so its progress is seen as it runs (and, on a terminal,
+            # in the form it gives a terminal). Its output is then already shown, so it is not repeated on failure.
+            print(f"Checking {name} (its output follows):", flush=True)
+            if subprocess.run(command, cwd=path, env=environment).returncode == 0:
+                print(f"Checking {name}... passed")
+            else:
+                print(f"Checking {name}... FAILED (see its output above)")
+                failed.append(name)
             continue
         print(f"Checking {name}...", end=" ", flush=True)
         result = run(command, path, check=False, env=environment)
