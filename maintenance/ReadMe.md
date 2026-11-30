@@ -74,7 +74,12 @@ it marks the pull requests which it contains as merged.
 With no pull request numbers, the open pull requests labeled `ci:rollup` are
 used, in order of their numbers. A pull request is left out if its own CI/CD
 run has not passed (a draft's never has, since a draft runs nothing) unless
-`--include-unpassed` is given.
+`--include-unpassed` is given. `--exclude <PR>`, which may be repeated, leaves
+a pull request out whatever its label: use it for one whose merge conflicts in
+a way that needs a compile to resolve (another pull request removed something
+it uses, say), and let its own branch merge `master` once the rollup has
+landed. A pull request already merged into a rollup can not be excluded from
+it: start the rollup again.
 
 * `list` changes nothing: it reports each candidate's CI/CD state, and merges
   them in turn without touching any working tree, to show which would conflict.

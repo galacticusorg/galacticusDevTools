@@ -230,6 +230,32 @@ def test_a_conflict_is_left_to_be_resolved_and_the_build_continued(world):
                               ("chore(merge): bring #7 (feature-7) into the rollup", True)]
 
 
+def test_a_pull_request_can_be_excluded(world):
+    """One whose merge conflicts in a way which needs a compile to resolve is better left for the next rollup."""
+    world.pull(1, {"a.txt": "ONE\ntwo\nthree\n"})
+    world.pull(3, {"a.txt": "uno\ntwo\nthree\n"})
+    world.pull(7, {"f.txt": "new\n"})
+    output = world.run("list", "--exclude", "3", "--exclude", "99")
+    assert "#3 feat: change 3\n    CI/CD: passed\n    left out: it was excluded with `--exclude`" in output
+    assert "Note: #99 was excluded, but is not among the pull requests chosen." in output
+    assert "2 of 3 would be merged cleanly onto origin/master." in output
+    output = world.run("build", "--exclude", "3")
+    assert "Leaving out #3 feat: change 3: it was excluded with `--exclude`." in output
+    assert [subject.split()[2] for subject, _ in world.merges()] == ["#1", "#7"]
+    # It applies to pull requests named on the command line too.
+    world.run("build", "1", "3", "7", "--exclude", "3", "--continue")
+    assert [subject.split()[2] for subject, _ in world.merges()] == ["#1", "#7"]
+
+
+def test_a_pull_request_already_merged_can_not_be_excluded(world):
+    world.pull(1, {"a.txt": "ONE\ntwo\nthree\n"})
+    world.pull(2, {"b.txt": "two\n"})
+    world.run("build")
+    output = world.run("build", "--continue", "--exclude", "2", status=1)
+    assert "#2 is already merged into the rollup" in output and "start the rollup again" in output
+    assert [subject.split()[2] for subject, _ in world.merges()] == ["#1", "#2"]
+
+
 def test_checks_of_the_merged_tree(world):
     # The check passes only if it is run from the worktree with GALACTICUS_EXEC_PATH pointing at it.
     check = "import os, sys\nsys.exit(0 if os.path.realpath(os.environ.get('GALACTICUS_EXEC_PATH', '')) == os.getcwd() else 1)\n"
