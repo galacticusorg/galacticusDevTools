@@ -10,7 +10,8 @@ requests which it contains as merged.
     buildRollup.py list   [PR ...]        show the pull requests which would be rolled up, and whether they merge cleanly
     buildRollup.py build  [PR ...]        merge them onto master in a separate worktree, and check the result
     buildRollup.py open                   push the rollup, open its pull request, and start the full suite
-    buildRollup.py verify <rollup PR>     once it has merged, check that every pull request in it reached master
+    buildRollup.py verify <rollup PR>     once it has merged, check that every pull request in it reached master, and delete
+                                          their branches
 
 With no pull request numbers, the open pull requests which carry the `ci:rollup` label are used; `--exclude <PR>` leaves one
 of them out (one whose merge conflicts in a way that needs a compile to resolve, say). Nothing is pushed, and no pull request
@@ -31,6 +32,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 # The check which reports the result of a CI/CD run, and the labels which the workflow's planner reads.
 GATE = "CI-Gate"
@@ -454,6 +456,45 @@ def command_open(options, path=None):
 # --- After the merge -----------------------------------------------------------------------------------------------------------
 
 
+def remote_branch(options, branch):
+    """Return the commit at the head of `branch` on GitHub, or `None` if there is no such branch."""
+    result = gh(options, "api", API + "git/ref/heads/" + urllib.parse.quote(branch, safe="/"), check=False)
+    if result.returncode == 0:
+        return json.loads(result.stdout)["object"]["sha"]
+    if "HTTP 404" in result.stderr:
+        return None
+    raise Failure(f"The branch `{branch}` could not be looked up:\n{result.stderr.strip()}")
+
+
+def delete_branch(options, pull):
+    """Delete the branch of a pull request which has landed, as GitHub does for a pull request which it merges itself.
+
+    GitHub deletes the branch of a merged pull request (if the repository is set to), but not of one which it only marks as
+    merged because a rollup containing it was merged. A branch is left alone if it is in a fork, if it is the base branch, if it
+    has been pushed to since (it then holds commits which are not in the base branch), or if an open pull request is based on
+    it: deleting the branch through the API would close that pull request, where GitHub's own deletion retargets it.
+    Return a description of what was done.
+    """
+    branch = pull["branch"]
+    if pull["fork"]:
+        return f"branch `{branch}` kept: it is in a fork"
+    if branch == options.base:
+        return f"branch `{branch}` kept: it is the base branch"
+    head = remote_branch(options, branch)
+    if head is None:
+        return f"branch `{branch}` already deleted"
+    if head != pull["head"]:
+        return f"branch `{branch}` kept: it has been pushed to since (it is at {head[:8]}, not {pull['head'][:8]})"
+    dependents = api(options, "pulls?state=open&per_page=100&base=" + urllib.parse.quote(branch, safe=""))
+    if dependents:
+        return f"branch `{branch}` kept: open pull requests are based on it ({series(sorted(p['number'] for p in dependents))})"
+    result = gh(options, "api", "--method", "DELETE", API + "git/refs/heads/" + urllib.parse.quote(branch, safe="/"),
+                check=False)
+    if result.returncode != 0:
+        return f"branch `{branch}` could NOT be deleted: {result.stderr.strip() or result.stdout.strip()}"
+    return f"branch `{branch}` deleted"
+
+
 def command_verify(options):
     rollup = pull_request(options, options.rollup)
     if rollup["state"] != "MERGED":
@@ -475,7 +516,12 @@ def command_verify(options):
         problems = ([] if landed else [f"its head {pull['head'][:8]} is NOT in {options.base}"]) + \
                    ([] if pull["state"] == "MERGED" else [f"it is marked as {pull['state'].lower()}, not merged"])
         missing += bool(problems)
-        print(f"#{number}: " + ("; ".join(problems) if problems else f"merged, and in {options.base}"))
+        if problems:
+            print(f"#{number}: " + "; ".join(problems))
+        elif options.keep_branches:
+            print(f"#{number}: merged, and in {options.base}")
+        else:
+            print(f"#{number}: merged, and in {options.base}; " + delete_branch(options, pull))
     if missing:
         raise Failure(f"{missing} of the {len(numbers)} pull requests in #{rollup['number']} did not land as expected. One "
                       "pushed to after the rollup was built has commits which the rollup does not contain.")
@@ -516,6 +562,8 @@ def main(arguments=None):
     commands.add_parser("open", parents=[common, placed], help="push the rollup and open its pull request")
     verifier = commands.add_parser("verify", parents=[common], help="check that a merged rollup landed every pull request")
     verifier.add_argument("rollup", type=int, metavar="PR", help="the rollup's own pull request")
+    verifier.add_argument("--keep-branches", action="store_true",
+                          help="do not delete the branches of the pull requests which landed")
     options = parser.parse_args(arguments)
     options.repository = os.path.abspath(options.repository)
     try:

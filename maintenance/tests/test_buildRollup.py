@@ -43,7 +43,7 @@ class World:
             stream.write("#!/bin/sh\nexec '{}' '{}' \"$@\"\n".format(sys.executable, os.path.join(HERE, "fakeGh.py")))
         os.chmod(os.path.join(binaries, "gh"), stat.S_IRWXU)
         self.environment = dict(os.environ, PATH=binaries + os.pathsep + os.environ["PATH"], FAKE_GH_STATE=self.state,
-                                FAKE_GH_LOG=self.log, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                                FAKE_GH_LOG=self.log, FAKE_GH_ORIGIN=self.origin, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                                 GIT_COMMITTER_EMAIL="t@t",
                                 # No hooks: a global `init.templateDir` may install the Galacticus hooks into every new
                                 # repository, and their checks are not what is being tested.
@@ -120,14 +120,21 @@ class World:
             return [json.loads(line) for line in stream]
 
     def writes(self):
-        """What was asked of GitHub which changes something, in order: `create`, `label` and `ready`."""
+        """What was asked of GitHub which changes something, in order: `create`, `label`, `ready` and `delete`."""
         kinds = []
         for call in self.calls():
-            if call[:1] == ["api"] and ("-f" in call or "-F" in call):
+            if call[:1] == ["api"] and "--method" in call and call[call.index("--method") + 1] == "DELETE":
+                kinds.append("delete")
+            elif call[:1] == ["api"] and ("-f" in call or "-F" in call):
                 kinds.append("create" if call[1].endswith("/pulls") else "label")
             elif call[:2] == ["pr", "ready"]:
                 kinds.append("ready")
         return kinds
+
+    def branches(self):
+        """The branches of the origin (other than the rollup's own), by name."""
+        names = self.git(self.origin, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
+        return sorted(name for name in names if not name.startswith("rollup/"))
 
     def merges(self):
         """The subjects of the commits of the rollup, oldest first, and whether each is a merge."""
@@ -367,8 +374,55 @@ def test_verify_a_merged_rollup(world):
     world.pulls["1"]["state"] = world.pulls["2"]["state"] = "MERGED"
     world.save()
     output = world.run("verify", "3")
-    assert "#1: merged, and in master" in output and "#2: merged, and in master" in output
+    assert "#1: merged, and in master; branch `feature-1` deleted" in output
+    assert "#2: merged, and in master; branch `feature-2` deleted" in output
     assert "All 2 pull requests in #3 are in master." in output
+    assert world.branches() == ["master"]
+    # A second run finds the branches gone, and deletes nothing more.
+    calls = len(world.calls())
+    output = world.run("verify", "3")
+    assert "#1: merged, and in master; branch `feature-1` already deleted" in output
+    assert [call for call in world.calls()[calls:] if "DELETE" in call] == []
+
+
+def test_verify_can_keep_the_branches(world):
+    world.pull(1, {"a.txt": "ONE\ntwo\nthree\n"})
+    world.run("build", "--open", "--yes")
+    land(world, 2)
+    world.pulls["1"]["state"] = "MERGED"
+    world.save()
+    output = world.run("verify", "2", "--keep-branches")
+    assert "#1: merged, and in master\n" in output and "deleted" not in output
+    assert "feature-1" in world.branches() and "delete" not in world.writes()
+
+
+def test_verify_keeps_branches_which_are_not_safe_to_delete(world):
+    world.pull(1, {"a.txt": "ONE\ntwo\nthree\n"})
+    world.pull(2, {"b.txt": "two\n"})
+    world.pull(3, {"c.txt": "three\n"})
+    world.pull(4, {"d.txt": "four\n"})
+    world.pull(5, {"e.txt": "five\n"}, fork=True)
+    world.run("build", "--open", "--yes")
+    land(world, 6)
+    for number in "12345":
+        world.pulls[number]["state"] = "MERGED"
+    # #1's branch is pushed to after the rollup has merged; #2's branch is the base of an open pull request (a stack); #3's
+    # branch was deleted already; #4's branch is protected; #5 is from a fork.
+    world.git(world.scratch, "checkout", "--quiet", "feature-1")
+    later = world.commit(world.scratch, {"a.txt": "ONE\nTWO\nthree\n"}, "fix: after the rollup")
+    world.git(world.scratch, "push", "--quiet", "origin", "feature-1")
+    world.pulls["7"] = dict(number=7, title="feat: stacked", branch="stacked", head=later, draft=False, fork=False,
+                            state="OPEN", labels=[], gate=[], base="feature-2")
+    world.git(world.origin, "update-ref", "-d", "refs/heads/feature-3")
+    world.save()
+    output = world.run("verify", "6", env={"FAKE_GH_PROTECTED": "feature-4"})
+    assert "branch `feature-1` kept: it has been pushed to since (it is at {}".format(later[:8]) in output
+    assert "branch `feature-2` kept: open pull requests are based on it (#7)" in output
+    assert "branch `feature-3` already deleted" in output
+    assert "branch `feature-4` could NOT be deleted: gh: Reference update failed (HTTP 422)" in output
+    assert "branch `feature-5` kept: it is in a fork" in output
+    assert "All 5 pull requests in #6 are in master." in output
+    assert world.branches() == ["feature-1", "feature-2", "feature-4", "master"]
 
 
 def test_verify_finds_a_pull_request_which_did_not_land(world):
@@ -387,3 +441,6 @@ def test_verify_finds_a_pull_request_which_did_not_land(world):
     assert "#1: merged, and in master" in output
     assert "#2: its head {} is NOT in master; it is marked as open, not merged".format(later[:8]) in output
     assert "1 of the 2 pull requests in #3 did not land as expected." in output
+    # Only the branch of the pull request which landed is deleted.
+    assert "#1: merged, and in master; branch `feature-1` deleted" in output
+    assert world.branches() == ["feature-2", "master"]

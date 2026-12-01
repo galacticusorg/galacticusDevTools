@@ -89,7 +89,7 @@ it marks the pull requests which it contains as merged.
 ./buildRollup.py list   [PR ...]      # what would be rolled up, and whether it merges cleanly
 ./buildRollup.py build  [PR ...]      # merge them onto master in a separate worktree, and check the result
 ./buildRollup.py open                 # push the rollup, open its pull request, and start the full suite
-./buildRollup.py verify <rollup PR>   # once it has merged: did every pull request in it reach master?
+./buildRollup.py verify <rollup PR>   # once it has merged: did every pull request in it reach master? then delete their branches
 ```
 
 With no pull request numbers, the open pull requests labeled `ci:rollup` are
@@ -124,7 +124,13 @@ it: start the rollup again.
   run.
 * `verify` checks, after the rollup has merged, that each pull request in it is
   marked as merged and that its head commit is in `master`. One pushed to after
-  the rollup was built is not, and is reported.
+  the rollup was built is not, and is reported. It then deletes the branch of
+  each pull request which landed, as GitHub does for a pull request it merges
+  itself (it does not for one marked as merged by a rollup). A branch is kept if
+  it is in a fork, if it has been pushed to since (so holds commits not in
+  `master`), or if an open pull request is based on it (deleting the branch
+  through the API would close that pull request, where GitHub's own deletion
+  retargets it). `--keep-branches` deletes none.
 
 Run it from a Galacticus checkout, or name one with `--repository` (the default
 is `GALACTICUS_EXEC_PATH`, then the current directory). Requires git 2.38 or

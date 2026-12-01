@@ -2,13 +2,17 @@
 
 Pull requests are the entries of a JSON file (named by `FAKE_GH_STATE`), every call is logged (to `FAKE_GH_LOG`), and only the
 calls which `buildRollup.py` is meant to make are answered: the REST endpoints for listing labeled issues, reading a pull
-request, reading the check runs of a commit, opening a pull request and labeling one, and `gh pr ready`. Setting
-`FAKE_GH_NO_GRAPHQL` makes `gh pr ready` fail, as it does where only the REST API may be used.
+request, reading the check runs of a commit, opening a pull request and labeling one, listing the open pull requests based on
+a branch, reading and deleting a branch, and `gh pr ready`. Setting `FAKE_GH_NO_GRAPHQL` makes `gh pr ready` fail, as it does
+where only the REST API may be used. Branches are those of the bare repository named by `FAKE_GH_ORIGIN`, and a branch named
+in `FAKE_GH_PROTECTED` (separated by commas) can not be deleted.
 """
 import json
 import os
 import re
+import subprocess
 import sys
+import urllib.parse
 
 PREFIX = "repos/{owner}/{repo}/"
 
@@ -43,11 +47,14 @@ def main():
     with open(os.environ["FAKE_GH_STATE"]) as stream:
         pulls = json.load(stream)
     posting = "-f" in arguments or "-F" in arguments
+    deleting = "--method" in arguments and arguments[arguments.index("--method") + 1] == "DELETE"
     endpoint = ""
     if arguments[:1] == ["api"]:
-        if not arguments[1].startswith(PREFIX):
-            sys.exit("unexpected endpoint: " + arguments[1])
-        endpoint = arguments[1][len(PREFIX):]
+        named = [argument for argument in arguments[1:] if argument.startswith(PREFIX)]
+        if len(named) != 1:
+            sys.exit("unexpected endpoint: " + " ".join(arguments[1:]))
+        endpoint = named[0][len(PREFIX):]
+    origin = os.environ.get("FAKE_GH_ORIGIN")
     if endpoint.startswith("issues?") and not posting:
         label = re.search(r"labels=([^&]+)", endpoint).group(1)
         if "state=open" not in endpoint:
@@ -72,6 +79,25 @@ def main():
     elif re.fullmatch(r"issues/\d+/labels", endpoint) and posting:
         pulls[endpoint.split("/")[1]]["labels"].append(fields(arguments)["labels[]"])
         print("[]")
+    elif endpoint.startswith("pulls?") and not posting:
+        if "state=open" not in endpoint:
+            sys.exit("closed pull requests were asked for: " + endpoint)
+        base = urllib.parse.unquote(re.search(r"base=([^&]+)", endpoint).group(1))
+        print(json.dumps([rest(pull) for pull in pulls.values()
+                          if pull["state"] == "OPEN" and pull.get("base", "master") == base]))
+    elif endpoint.startswith("git/ref/heads/") and not (posting or deleting):
+        branch = urllib.parse.unquote(endpoint[len("git/ref/heads/"):])
+        head = subprocess.run(["git", "--git-dir", origin, "rev-parse", "--quiet", "--verify", "refs/heads/" + branch],
+                              stdout=subprocess.PIPE, universal_newlines=True)
+        if head.returncode != 0:
+            print('{"message":"Not Found","status":"404"}')
+            sys.exit("gh: Not Found (HTTP 404)")
+        print(json.dumps({"ref": "refs/heads/" + branch, "object": {"sha": head.stdout.strip(), "type": "commit"}}))
+    elif endpoint.startswith("git/refs/heads/") and deleting:
+        branch = urllib.parse.unquote(endpoint[len("git/refs/heads/"):])
+        if branch in os.environ.get("FAKE_GH_PROTECTED", "").split(","):
+            sys.exit("gh: Reference update failed (HTTP 422)")
+        subprocess.run(["git", "--git-dir", origin, "update-ref", "-d", "refs/heads/" + branch], check=True)
     elif arguments[:2] == ["pr", "ready"] and not os.environ.get("FAKE_GH_NO_GRAPHQL"):
         pulls[arguments[2]]["draft"] = False
     elif arguments[:2] == ["pr", "ready"]:
