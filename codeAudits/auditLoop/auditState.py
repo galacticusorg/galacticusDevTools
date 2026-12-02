@@ -337,11 +337,30 @@ def pull_request(branch, repository):
     return entries[0] if entries else None
 
 
-def pr_merged_on_base(repo, base, number):
-    """True if `base` has GitHub's merge commit for PR `number` ("Merge pull request #N from …")."""
-    result = common.git(repo, "log", base, "--first-parent", "-n", "1", "--format=%H",
-                        "--grep", "^Merge pull request #{} from ".format(number), check=False)
-    return result.returncode == 0 and bool(result.stdout.strip())
+def pr_merged_on_base(repo, base, number, branch=None):
+    """True if `base` has PR `number`, by GitHub's merge commit for it ("Merge pull request #N from …"),
+    or by a rollup's merge of it ("chore(merge): bring #N (…) into the rollup", the subject which
+    `maintenance/buildRollup.py` writes). GitHub makes no merge commit for a PR which a rollup lands.
+
+    A rollup holds the PR as it was when the rollup was built, so the PR's `branch`, if it is still in
+    the checkout (locally, or as a remote-tracking branch), must have nothing that is not on `base`."""
+    def found(*arguments):
+        result = common.git(repo, "log", base, "-n", "1", "--format=%H", *arguments, check=False)
+        return result.returncode == 0 and bool(result.stdout.strip())
+
+    if found("--first-parent", "--grep", "^Merge pull request #{} from ".format(number)):
+        return True
+    if not found("--merges", "--grep", r"^chore(merge): bring #{} (.*) into the rollup$".format(number)):
+        return False
+    if branch:
+        remote = base.split("/")[0] if "/" in base else "origin"
+        for ref in ("refs/heads/" + branch, "refs/remotes/{}/{}".format(remote, branch)):
+            if common.git(repo, "rev-parse", "--verify", "--quiet", ref, check=False).returncode == 0 and \
+                    common.git(repo, "merge-base", "--is-ancestor", ref, base, check=False).returncode != 0:
+                print("PR #{} is in a rollup on {}, but {} has commits which are not: not marked as merged".format(
+                    number, base, ref))
+                return False
+    return True
 
 
 def pull_request_by_number(number, repository):
@@ -358,10 +377,10 @@ def pull_request_by_number(number, repository):
 
 def sync_by_pr(arguments, root, fields, body):
     """Findings with a PR number and no local branch (e.g. imported from PLAN.md): merged once the
-    PR's merge commit is on the base; with --gh, also the PR's state and changed files."""
+    PR's merge commit, or a rollup's merge of it, is on the base; with --gh, also the PR's state and changed files."""
     changes = []
     number = fields["pr"]
-    if pr_merged_on_base(arguments.repo, arguments.base, number):
+    if pr_merged_on_base(arguments.repo, arguments.base, number, fields.get("branch")):
         changes.append(("status", "merged"))
     elif arguments.gh:
         entry = pull_request_by_number(number, arguments.repository)
@@ -425,14 +444,19 @@ def command_sync(arguments):
         head = exists.stdout.strip()[:10]
         if fields.get("head") != head:
             changes.append(("head", head))
-        counts = diff_lines(arguments.repo, stack_base(arguments.repo, fields, by_id, arguments.base), branch)
+        onto = stack_base(arguments.repo, fields, by_id, arguments.base)
+        if common.git(arguments.repo, "merge-base", "--is-ancestor", branch, onto, check=False).returncode == 0:
+            # Merged (or empty): the diff is now empty, so keep the size recorded while there was one.
+            counts = fields.get("diff_lines")
+        else:
+            counts = diff_lines(arguments.repo, onto, branch)
         if fields.get("diff_lines") != counts:
             changes.append(("diff_lines", counts))
         mismatch = complexity_mismatch(dict(fields, diff_lines=counts))
         if mismatch:
             print("{}: complexity {} for {} changed source lines: check the label "
                   "(it sets the review order)".format(fields["id"], mismatch, counts["source"]))
-        pr_merged = bool(fields.get("pr")) and pr_merged_on_base(arguments.repo, arguments.base, fields["pr"])
+        pr_merged = bool(fields.get("pr")) and pr_merged_on_base(arguments.repo, arguments.base, fields["pr"], branch)
         if not fields.get("base") and not pr_merged:
             print("{}: no recorded base, so a merge can not be told from an empty branch: "
                   "set base=<fork commit>".format(fields["id"]))

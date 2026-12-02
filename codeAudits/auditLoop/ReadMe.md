@@ -200,11 +200,13 @@ To change a status, edit the file or run
 value, and records the change under `## History`.
 
 A finding with a `pr` number is marked `merged` once `origin/master` has GitHub's
-"Merge pull request #N" commit, whether or not its branch is in the checkout. That check needs
-no `gh`; with `--gh`, `sync` also records the PR's changed files in `pr_files`.
+"Merge pull request #N" commit, or the merge of it by a rollup ("chore(merge): bring #N (…) into
+the rollup", as `maintenance/buildRollup.py` writes it), whether or not its branch is in the checkout.
+A PR whose branch has gained commits since the rollup was built is not marked. The check needs
+no `gh`, but a current `origin/master` (fetch first); with `--gh`, `sync` also records the PR's changed files in `pr_files`.
 
 `auditState.py sync --repo $AUDIT_REPO [--gh]` keeps a finding's branch head and diff size
-current. It marks the finding `merged` once the branch is on `origin/master`; with `--gh`, it
+current. The diff size is left as it was once the branch has merged. It marks the finding `merged` once the branch is on `origin/master`; with `--gh`, it
 also notes PR numbers and marks open PRs `pr-open`.
 
 **Coverage records** hold one line per file, lens and review:
