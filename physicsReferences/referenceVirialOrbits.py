@@ -28,7 +28,9 @@
 #    function and L_1 the modified Struve function. Galacticus truncates the Voigt profile at five times its
 #    half width at half maximum either side of the mean (limited below at zero), using the approximation of
 #    Olivero (1977; JQSRT, 17, 233), and renormalizes it over that interval; the same truncation is applied
-#    here, since it is part of what is being checked.
+#    here, since it is part of what is being checked. One Table 2 value of gamma is negative, for which the
+#    Voigt profile is negative in its wings; Galacticus then clamps the density at zero before renormalizing,
+#    and so does this script.
 #
 # All velocities are in units of the host virial velocity under each class' own density contrast definition,
 # so no cosmology enters and the reference values are exact.
@@ -71,6 +73,12 @@ def profileVoigt(velocity,mu,sigma,gamma):
     half maximum `gamma`, centered on `mu`."""
     return special.wofz((velocity-mu+1j*gamma)/(np.sqrt(2.0)*sigma)).real/sigma/np.sqrt(2.0*np.pi)
 
+def densityVoigt(velocity,mu,sigma,gamma):
+    """The density used by Galacticus (before normalization): the Voigt profile, clamped at zero for gamma < 0
+    (for which the profile is negative in its wings)."""
+    profile=profileVoigt(velocity,mu,sigma,gamma)
+    return max(profile,0.0) if gamma < 0.0 else profile
+
 def limitsVoigt(mu,sigma,gamma):
     """The truncation limits used by Galacticus: five half widths at half maximum either side of the mean,
     limited below at zero, with the half width from the approximation of Olivero (1977)."""
@@ -89,9 +97,9 @@ def momentsJiang2014(i,j):
     mu,sigma,gamma,b=muJiang2014[i,j],sigmaJiang2014[i,j],gammaJiang2014[i,j],bJiang2014[i,j]
     lower,upper     =limitsVoigt(mu,sigma,gamma)
     kwargs          =dict(epsabs=1.0e-14,epsrel=1.0e-13,limit=400)
-    normalization,_ =integrate.quad(lambda v: profileVoigt(v,mu,sigma,gamma)       ,lower,upper,**kwargs)
-    velocityTotal,_ =integrate.quad(lambda v: profileVoigt(v,mu,sigma,gamma)*v     ,lower,upper,**kwargs)
-    velocityTotalSquared,_=integrate.quad(lambda v: profileVoigt(v,mu,sigma,gamma)*v**2,lower,upper,**kwargs)
+    normalization,_ =integrate.quad(lambda v: densityVoigt(v,mu,sigma,gamma)       ,lower,upper,**kwargs)
+    velocityTotal,_ =integrate.quad(lambda v: densityVoigt(v,mu,sigma,gamma)*v     ,lower,upper,**kwargs)
+    velocityTotalSquared,_=integrate.quad(lambda v: densityVoigt(v,mu,sigma,gamma)*v**2,lower,upper,**kwargs)
     return fractionTangentialJiang2014(b)*velocityTotal/normalization,np.sqrt(velocityTotalSquared/normalization)
 
 # Self-checks of this script, independent of anything above.
