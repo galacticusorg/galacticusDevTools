@@ -42,6 +42,7 @@ LABEL_FULL = "ci:full"
 REFS = "refs/rollup/pr-"
 # The subject of the commit which merges a pull request into the rollup. `open` and `verify` find the pull requests which a
 # rollup contains by reading these back, so the two must agree.
+# `codeAudits/auditLoop/auditState.py sync` looks for this subject too (`pr_merged_on_base`): change it there as well.
 SUBJECT = "chore(merge): bring #{number} ({branch}) into the rollup"
 SUBJECT_PATTERN = re.compile(r"^chore\(merge\): bring #(\d+) \(")
 # The REST endpoints used. `gh api` fills in `{owner}` and `{repo}` from the checkout (or from `--repo`).
