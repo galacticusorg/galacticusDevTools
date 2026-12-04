@@ -759,6 +759,35 @@ def test_dashboard(tmp_path, state):
                check=False).returncode == 1
 
 
+def test_dashboard_trends(tmp_path, state):
+    """The Trends data dates a finding's closing by its History, and approximates it when there is none."""
+    import auditDashboard
+    fields = {"id": "F-0001", "status": "merged", "severity": "high", "created": "2026-11-01"}
+    body = textwrap.dedent("""\
+        Text.
+
+        ## History
+
+        - 2026-11-01T10:00:00Z created (status: verified)
+        - 2026-11-05T10:00:00Z status: "verified" -> "pr-open"; pr: null -> 12
+        - 2026-11-09T10:00:00Z status: "pr-open" -> "merged"; note: PR #12 merged
+        """)
+    assert auditDashboard.resolution(fields, body) == ("2026-11-09", False)
+    assert auditDashboard.resolution(dict(fields, status="pr-open"), body) == (None, False)
+    imported = "## History\n\n- 2026-11-19T17:43:58Z imported from PLAN.md item L1 (status: merged)\n"
+    assert auditDashboard.resolution(fields, imported) == ("2026-11-01", True)
+    identifier = run("auditState.py", "finding", "new", "--title", "x", "--severity", "critical", "--category", "crash",
+                     "--file", "source/a.F90").stdout.split()[0]
+    run("auditState.py", "finding", "set", identifier, "status=rejected")
+    output = str(tmp_path / "site" / "index.html")
+    run("auditDashboard.py", "--output", output)
+    with open(output) as stream:
+        page = stream.read()
+    data = json.loads(page.split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0])
+    (entry,) = data["trends"]["findings"]
+    assert entry["severity"] == "critical" and entry["closed"] == entry["found"] and not entry["approximate"]
+
+
 def test_sync_reports_missing_branches_only_for_audit_branches(repo, state):
     other = run("auditState.py", "finding", "new", "--title", "x", "--severity", "low", "--category", "docs",
                 "--file", "a").stdout.strip()

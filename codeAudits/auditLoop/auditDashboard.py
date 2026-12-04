@@ -15,6 +15,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,6 +75,54 @@ def coverage_summary(root):
     }
 
 
+CLOSED_STATUSES = ["merged", "rejected", "superseded"]
+HISTORY_LINE = re.compile(r"^- (\d{4}-\d\d-\d\d)\S* (.*)$")
+STATUS_CHANGE = re.compile(r'status: "?([a-z-]+)"? -> "?([a-z-]+)"?')
+
+
+def resolution(fields, body):
+    """When a closed finding was closed: (date, approximate), or (None, False) for an open one.
+
+    The date is that of the last History line moving the finding into its current closed status.
+    A finding created (or imported from PLAN.md) already closed has no such line: it is dated by
+    its `created` date, and marked approximate."""
+    status = fields.get("status")
+    if status not in CLOSED_STATUSES:
+        return None, False
+    parts = ("\n" + body).split("\n## History\n", 1)
+    history = parts[1] if len(parts) > 1 else ""
+    closed = None
+    for line in history.splitlines():
+        match = HISTORY_LINE.match(line)
+        if not match:
+            continue
+        for change in STATUS_CHANGE.finditer(match.group(2)):
+            if change.group(2) == status and change.group(1) != status:
+                closed = match.group(1)
+    if closed:
+        return closed, False
+    return str(fields.get("created") or "")[:10] or None, True
+
+
+def trends(findings, records):
+    """The dated events behind the Trends tab: each finding's found and closed dates (with its
+    current severity), and the number of file reviews (coverage records) per day."""
+    items = []
+    for fields, body in findings:
+        found = str(fields.get("created") or "")[:10]
+        if not found:
+            continue
+        closed, approximate = resolution(fields, body)
+        items.append({"id": fields.get("id"), "severity": fields.get("severity"), "status": fields.get("status"),
+                      "found": found, "closed": closed, "approximate": approximate})
+    reviews = {}
+    for record in records:
+        day = str(record.get("date") or "")[:10]
+        if day:
+            reviews[day] = reviews.get(day, 0) + 1
+    return {"findings": items, "reviews": reviews, "closed_statuses": CLOSED_STATUSES}
+
+
 def collect(root, runs):
     findings, problems = common.list_findings(root)
     ready = [fields for fields, _ in findings if fields.get("status") == "ready-for-review"]
@@ -98,6 +147,7 @@ def collect(root, runs):
         "claims": claims,
         "coverage": coverage_summary(root),
         "runs": run_logs(root, runs),
+        "trends": trends(findings, common.read_coverage(root)),
     }
 
 
@@ -200,6 +250,28 @@ td.q { color:var(--muted); font-size:12.5px; max-width:420px; }
 .md table { font-size:12.5px; } .md table td, .md table th { cursor:auto; }
 pre.raw { white-space:pre-wrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; }
+.trend-controls { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; font-size:13px; margin:14px 0 4px; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+.seg button { background:var(--panel); border:none; border-left:1px solid var(--line); padding:3px 10px; font:inherit; font-size:12.5px; color:var(--muted); cursor:pointer; }
+.seg button:first-child { border-left:none; }
+.seg button.on { background:var(--chip); color:var(--ink); font-weight:600; }
+.legend { display:flex; flex-wrap:wrap; gap:6px; }
+.legend button { display:inline-flex; align-items:center; gap:6px; background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:2px 10px; font:inherit; font-size:12.5px; color:var(--ink); cursor:pointer; }
+.legend button.off { color:var(--muted); text-decoration:line-through; }
+.legend button.off i { opacity:.25; }
+.legend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+.chart { position:relative; }
+.chart svg { display:block; width:100%; height:auto; overflow:visible; }
+.chart text { fill:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+.chart .grid { stroke:var(--line); stroke-width:1; }
+.chart .axis { stroke:var(--muted); stroke-width:1; }
+.chart .hit { fill:transparent; }
+.chart .hit:hover, .chart .hit.on { fill:color-mix(in srgb, var(--ink) 6%, transparent); }
+.tip { position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:12px; box-shadow:0 2px 8px rgba(0,0,0,.15); white-space:nowrap; display:none; z-index:2; }
+.tip table { font-size:12px; width:auto; } .tip td { border:none; padding:0 6px 0 0; }
+.tip i { width:8px; height:8px; border-radius:2px; display:inline-block; margin-right:4px; }
+.stats { display:flex; flex-wrap:wrap; gap:10px 28px; margin:6px 0 2px; }
+.stats div { font-size:12.5px; color:var(--muted); } .stats b { display:block; font-size:20px; color:var(--ink); font-variant-numeric:tabular-nums; }
 details.run { border-bottom:1px solid var(--line); padding:6px 0; } details.run summary { cursor:pointer; }
 </style>
 </head>
@@ -215,6 +287,7 @@ details.run { border-bottom:1px solid var(--line); padding:6px 0; } details.run 
     <button data-t="all">All findings</button>
     <button data-t="runs">Runs</button>
     <button data-t="coverage">Coverage</button>
+    <button data-t="trends">Trends</button>
   </nav>
   <section id="tab-queue"></section>
   <section id="tab-all" hidden>
@@ -231,6 +304,7 @@ details.run { border-bottom:1px solid var(--line); padding:6px 0; } details.run 
   </section>
   <section id="tab-runs" hidden></section>
   <section id="tab-coverage" hidden></section>
+  <section id="tab-trends" hidden></section>
 </main>
 <div id="detail"><div class="sheet" id="sheet"></div></div>
 <script id="data" type="application/json">__DATA__</script>
@@ -379,6 +453,161 @@ function renderCoverage() {
     "</tbody></table></div></div>";
 }
 
+// ---------- trends ----------
+// Findings found and closed per period, and the open count at the end of each period, by severity.
+// Severity is each finding's current one; "closed" is merged, rejected or superseded.
+const T = {bin:"week", rate:false, open:"current", sevs:new Set(D.severities)};
+const sevColor = s => getComputedStyle(document.documentElement).getPropertyValue("--sev-" + s).trim() || "#888";
+const DAY = 864e5;
+const parseDay = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+const isoDay = t => new Date(t).toISOString().slice(0, 10);
+function periodStart(t, bin) {
+  if (bin === "day") return t;
+  if (bin === "month") { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); }
+  return t - ((new Date(t).getUTCDay() + 6) % 7) * DAY;  // weeks start on Monday
+}
+function nextPeriod(t, bin) {
+  if (bin === "day") return t + DAY;
+  if (bin === "month") { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
+  return t + 7 * DAY;
+}
+function periodLabel(t, bin, long) {
+  const d = new Date(t), mon = d.toLocaleString("en", {month:"short", timeZone:"UTC"});
+  if (bin === "month") return mon + " " + d.getUTCFullYear();
+  const s = mon + " " + d.getUTCDate();
+  return long && bin === "week" ? "week of " + s : s;
+}
+function trendSeries() {
+  const F = D.trends.findings, bin = T.bin;
+  const today = parseDay(D.generated.slice(0, 10));
+  const first = Math.min(...F.map(f => parseDay(f.found)));
+  const periods = [];
+  for (let t = periodStart(first, bin); t <= today; t = nextPeriod(t, bin)) periods.push(t);
+  const index = t => { const p = periodStart(t, bin); let lo = 0, hi = periods.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (periods[m] <= p) lo = m; else hi = m - 1; } return lo; };
+  const zero = () => periods.map(() => Object.fromEntries(D.severities.map(s => [s, 0])));
+  const found = zero(), closed = zero(), open = zero(), ids = {found:zero().map(() => ({})), closed:zero().map(() => ({}))};
+  const reviews = periods.map(() => 0), approx = periods.map(() => 0);
+  for (const f of F) {
+    if (!(f.severity in found[0])) continue;
+    const i = index(parseDay(f.found));
+    found[i][f.severity]++;
+    const j = f.closed ? index(parseDay(f.closed)) : periods.length;
+    if (f.closed) { closed[j][f.severity]++; if (f.approximate) approx[j]++; }
+    for (let k = i; k < j && k < periods.length; k++) open[k][f.severity]++;
+  }
+  for (const [day, n] of Object.entries(D.trends.reviews)) {
+    const t = parseDay(day); if (t >= periods[0] && t <= today) reviews[index(t)] += n;
+  }
+  return {periods, found, closed, open, reviews, approx};
+}
+function stackedChart(el, periods, rows, opts) {
+  // rows[i][severity] = value (or null for "no data"); stacked bars, critical at the baseline.
+  const W = 1000, H = 240, m = {l:44, r:12, t:10, b:26};
+  const sevs = D.severities.filter(s => T.sevs.has(s));
+  const totals = rows.map(r => r == null ? null : sevs.reduce((a, s) => a + r[s], 0));
+  const max = Math.max(1, ...totals.filter(v => v != null));
+  const step = niceStep(max / 4), top = Math.ceil(max / step) * step;
+  const pw = W - m.l - m.r, ph = H - m.t - m.b, bw = pw / periods.length;
+  const y = v => m.t + ph - v / top * ph, gap = Math.min(4, bw * 0.15);
+  let svg = "";
+  for (let v = 0; v <= top + 1e-9; v += step)
+    svg += `<line class="grid" x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmtNum(v, opts.decimals)}</text>`;
+  const every = Math.max(1, Math.ceil(periods.length / Math.floor(pw / 70)));
+  periods.forEach((t, i) => {
+    const x = m.l + i * bw;
+    if (i % every === 0) svg += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${esc(periodLabel(t, T.bin))}</text>`;
+    const r = rows[i];
+    if (r == null) { svg += `<text x="${x + bw / 2}" y="${y(0) - 4}" text-anchor="middle" opacity=".6">·</text>`; }
+    else {
+      let base = 0; const drawn = sevs.filter(s => r[s] > 0);
+      drawn.forEach((s, k) => {
+        const h = r[s] / top * ph, yt = y(base + r[s]), last = k === drawn.length - 1;
+        const rx = Math.min(3, (bw - 2 * gap) / 2);
+        // Segments are separated by a 2px surface gap; only the top segment gets rounded corners.
+        const hh = Math.max(0, h - (k > 0 ? 2 : 0));
+        svg += last && hh > rx
+          ? `<path d="M${x + gap},${yt + hh} V${yt + rx} q0,-${rx} ${rx},-${rx} H${x + bw - gap - rx} q${rx},0 ${rx},${rx} V${yt + hh} Z" fill="${sevColor(s)}"/>`
+          : `<rect x="${x + gap}" y="${yt}" width="${bw - 2 * gap}" height="${hh}" fill="${sevColor(s)}"/>`;
+        base += r[s];
+      });
+    }
+    svg += `<rect class="hit" data-i="${i}" x="${x}" y="${m.t}" width="${bw}" height="${ph}"/>`;
+  });
+  svg += `<line class="axis" x1="${m.l}" x2="${W - m.r}" y1="${y(0)}" y2="${y(0)}"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label)}">${svg}</svg><div class="tip"></div>`;
+  const tip = el.querySelector(".tip"), svgEl = el.querySelector("svg");
+  svgEl.addEventListener("mousemove", e => {
+    const hit = e.target.closest(".hit"); if (!hit) { tip.style.display = "none"; return; }
+    const i = +hit.dataset.i, r = rows[i];
+    tip.innerHTML = `<b>${esc(periodLabel(periods[i], T.bin, true))}</b>` +
+      (r == null ? `<div class="sub">${esc(opts.nullNote || "no data")}</div>` :
+        `<table>${sevs.slice().reverse().map(s => `<tr><td><i style="background:${sevColor(s)}"></i>${esc(s)}</td><td class="n">${fmtNum(r[s], opts.decimals)}</td></tr>`).join("")}` +
+        `<tr><td><b>total</b></td><td class="n"><b>${fmtNum(totals[i], opts.decimals)}</b></td></tr></table>`) +
+      (opts.note ? opts.note(i) : "");
+    tip.style.display = "block";
+    const box = el.getBoundingClientRect(), hb = hit.getBoundingClientRect();
+    let left = hb.right - box.left + 8; if (left + tip.offsetWidth > box.width) left = hb.left - box.left - tip.offsetWidth - 8;
+    tip.style.left = Math.max(0, left) + "px"; tip.style.top = "4px";
+  });
+  svgEl.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+}
+function niceStep(raw) {
+  const p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-9)))), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+const fmtNum = (v, d) => v == null ? "—" : (d ? (+v).toFixed(d) : String(Math.round(v)));
+function renderTrends() {
+  const S = trendSeries(), P = S.periods, unit = T.bin;
+  const sevs = D.severities.filter(s => T.sevs.has(s));
+  const sum = rows => rows.reduce((a, r) => a + sevs.reduce((b, s) => b + r[s], 0), 0);
+  const foundRows = T.rate ? S.found.map((r, i) => S.reviews[i] ? Object.fromEntries(D.severities.map(s => [s, r[s] / S.reviews[i] * 100])) : null) : S.found;
+  const nApprox = D.trends.findings.filter(f => f.approximate && T.sevs.has(f.severity)).length;
+  const openNow = sevs.reduce((a, s) => a + S.open[P.length - 1][s], 0);
+  const seg = (key, vals) => `<span class="seg" data-key="${key}">${vals.map(([v, l]) => `<button data-v="${v}" class="${String(T[key]) === String(v) ? "on" : ""}">${l}</button>`).join("")}</span>`;
+  $("tab-trends").innerHTML =
+    `<div class="trend-controls">` +
+      `<span class="legend" id="trendLegend">${D.severities.map(s => `<button data-s="${esc(s)}" class="${T.sevs.has(s) ? "" : "off"}" title="Click to show or hide; double-click to show only this one"><i style="background:${sevColor(s)}"></i>${esc(s)}</button>`).join("")}</span>` +
+      `<label>Per ${seg("bin", [["day", "day"], ["week", "week"], ["month", "month"]])}</label>` +
+    `</div>` +
+    `<div class="stats"><div><b>${sum(S.found)}</b>found</div><div><b>${sum(S.closed)}</b>closed</div><div><b>${openNow}</b>open now</div>` +
+      `<div><b>${sevs.reduce((a, s) => a + S.found[P.length - 1][s], 0)}</b>found this ${unit}</div><div><b>${sevs.reduce((a, s) => a + S.closed[P.length - 1][s], 0)}</b>closed this ${unit}</div></div>` +
+    `<div class="panel"><h2>Found per ${unit} ${seg("rate", [[false, "count"], [true, "per 100 file reviews"]])}</h2>` +
+      `<div class="sub" style="margin-bottom:6px">By date created. A "file review" is one file read under one lens (a coverage record); periods with no recorded reviews show “·” in rate mode.</div>` +
+      `<div class="chart" id="chFound"></div></div>` +
+    `<div class="panel"><h2>Closed per ${unit}</h2>` +
+      `<div class="sub" style="margin-bottom:6px">Merged, rejected or superseded, dated by the History line that closed it.` +
+      (nApprox ? ` ${nApprox} finding${nApprox === 1 ? " was" : "s were"} imported already closed and ${nApprox === 1 ? "has" : "have"} no closing date, so ${nApprox === 1 ? "it is" : "they are"} counted when found.` : "") + `</div>` +
+      `<div class="chart" id="chClosed"></div></div>` +
+    `<div class="panel"><h2>Open at the end of each ${unit}</h2>` +
+      `<div class="sub" style="margin-bottom:6px">Found but not yet closed (any open status, including parked and PR open).</div>` +
+      `<div class="chart" id="chOpen"></div></div>` +
+    `<div class="panel"><details><summary><b>Table</b> <span class="sub">— the numbers behind the charts</span></summary><div class="scroll" style="margin-top:8px"><table>` +
+      `<thead><tr><th>${unit[0].toUpperCase() + unit.slice(1)}</th><th>File reviews</th>${["Found", "Closed", "Open"].map(h => sevs.map(s => `<th>${h}: ${esc(s)}</th>`).join("")).join("")}</tr></thead><tbody>` +
+      P.map((t, i) => `<tr><td>${esc(isoDay(t))}</td><td class="n">${S.reviews[i]}</td>${[S.found, S.closed, S.open].map(R => sevs.map(s => `<td class="n">${R[i][s]}</td>`).join("")).join("")}</tr>`).reverse().join("") +
+      `</tbody></table></div></details></div>`;
+  stackedChart($("chFound"), P, foundRows, {label:"Findings found per " + unit + " by severity", decimals:T.rate ? 1 : 0,
+    nullNote:"no file reviews recorded", note:i => `<div class="sub">${S.reviews[i]} file reviews</div>`});
+  stackedChart($("chClosed"), P, S.closed, {label:"Findings closed per " + unit + " by severity",
+    note:i => S.approx[i] ? `<div class="sub">${S.approx[i]} with no closing date (counted when found)</div>` : ""});
+  stackedChart($("chOpen"), P, S.open, {label:"Open findings at the end of each " + unit + " by severity"});
+}
+$("tab-trends").addEventListener("click", e => {
+  const b = e.target.closest(".seg button");
+  if (b) { const key = b.parentElement.dataset.key; T[key] = key === "rate" ? b.dataset.v === "true" : b.dataset.v; renderTrends(); return; }
+  const l = e.target.closest("#trendLegend button");
+  if (l && e.detail === 1) {
+    const s = l.dataset.s;
+    if (T.sevs.has(s) && T.sevs.size > 1) T.sevs.delete(s); else T.sevs.add(s);
+    renderTrends();
+  }
+});
+$("tab-trends").addEventListener("dblclick", e => {
+  const l = e.target.closest("#trendLegend button");
+  if (l) { T.sevs = new Set([l.dataset.s]); renderTrends(); }
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderTrends);
+
 // ---------- detail ----------
 function showDetail(id) {
   const f = byId[id];
@@ -417,12 +646,12 @@ addEventListener("hashchange", () => showDetail(location.hash.slice(1)));
 // ---------- tabs ----------
 function showTab(t) {
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.t === t);
-  for (const s of ["queue", "all", "runs", "coverage"]) $("tab-" + s).hidden = s !== t;
+  for (const s of ["queue", "all", "runs", "coverage", "trends"]) $("tab-" + s).hidden = s !== t;
   try { localStorage.setItem("auditTab", t); } catch (e) {}
 }
 $("tabs").onclick = e => { const b = e.target.closest("button[data-t]"); if (b) showTab(b.dataset.t); };
 
-renderQueue(); renderAll(); renderRuns(); renderCoverage();
+renderQueue(); renderAll(); renderRuns(); renderCoverage(); renderTrends();
 let initial = "queue"; try { initial = localStorage.getItem("auditTab") || "queue"; } catch (e) {}
 showTab(initial);
 if (location.hash.length > 1) showDetail(location.hash.slice(1));
