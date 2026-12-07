@@ -307,7 +307,14 @@ reference values as Fortran array initializers.
 ./galacticStructureEquilibrium.py --tolerance
 ./galacticStructureEquilibrium.py --fortran
 ./galacticStructureEquilibrium.py --scaleHeight 0   # razor-thin disk
+./galacticStructureEquilibrium.py --fortran --cole2000 --radiusStructureSolver 2.2
 ```
+
+`--cole2000` applies the Cole et al. (2000) correction to the disk (Galacticus'
+`structureSolverUseCole2000Method`), solving j² = v²(R) R² + k G M R at the solver radius R, and
+`--radiusStructureSolver` sets that radius in disk scale lengths (Galacticus' `radiusStructureSolver`).
+The test's second set of models uses both, at 2.2 scale lengths, where k > 0; with `--fortran` the script
+then also emits, for each model, a starting disk radius beyond j²/(k G M) from which the test solves again.
 
 Requires `numpy` and `scipy`.
 
