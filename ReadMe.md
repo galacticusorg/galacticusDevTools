@@ -6,6 +6,9 @@ the Galacticus model itself; they are utilities used by developers and
 maintainers for housekeeping, data preparation, validation, and CI/CD support
 tasks around the main repository.
 
+AI coding agents (and humans) should read [`AGENTS.md`](AGENTS.md) before
+running, adding or changing a tool.
+
 ## Tools
 
 The tools are grouped by purpose into the directories below. Each directory's
@@ -71,9 +74,11 @@ The tools are grouped by purpose into the directories below. Each directory's
 
 ### [`maintenance/`](maintenance/ReadMe.md) — maintenance
 
+* `backfillBuildProfileHistory.py` — Reconstructs the build history from the old build profile pages on `gh-pages`.
 * `GPLerize.py` — Adds or refreshes the GPL header on Fortran and C/C++ source files.
 * `migrateAllParameterFiles.py` — Migrates every bundled parameter file to the current schema.
 * `retrieveGHPagesArtifacts.sh` — Merges a CI run's metric artifacts into a local `gh-pages` checkout for preview.
+* `buildRollup.py` — Builds, opens and verifies a rollup pull request, so that several pull requests share one run of the full CI suite.
 
 ### [`debugging/`](debugging/ReadMe.md) — debugging, testing and profiling
 

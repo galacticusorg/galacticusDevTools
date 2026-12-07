@@ -10,7 +10,7 @@ review. A usage gate stops the run before it uses up the weekly plan allowance.
 |---|---|
 | `skill/SKILL.md` | The `galacticus-audit` Claude Code skill: the loop itself (target, audit, verify, record, fix, review, coverage) |
 | `auditState.py` | Findings, coverage records, claims, the review backlog, branch/PR sync, and the generated `INDEX.md` |
-| `auditDashboard.py` | Renders the state directory as one self-contained, read-only HTML page (review queue, findings, runs, coverage) |
+| `auditDashboard.py` | Renders the state directory as one self-contained, read-only HTML page (review queue, findings, runs, coverage, trends) |
 | `prioritize.py` | Ranks source files by reference-model use, recent change, time since review, and bug density |
 | `importPlan.py` | One-off: imports the items of the 2026-10-21 audit `PLAN.md` as findings |
 | `usageGate.py` | Pre-flight and per-iteration checks against the weekly and five-hour usage windows |
@@ -105,7 +105,8 @@ unchanged, it does not start.
    19:00 PST, two before 20:00 PDT) or `AUDIT_HOURS` from now, whichever comes first.
 2. It fetches origin.
 3. It runs `usageGate.py preflight`, and does not start unless the weekly reset is within
-   14 hours and at least 10% is free below the ceiling.
+   19 hours (the template's setting, for a 01:47 start) and at least 10% is free below the
+   ceiling.
 4. It runs Claude Code sessions ("segments") with the skill in `run` mode.
 
 Each segment ends by writing a done file whose first line is one of:
@@ -199,11 +200,13 @@ To change a status, edit the file or run
 value, and records the change under `## History`.
 
 A finding with a `pr` number is marked `merged` once `origin/master` has GitHub's
-"Merge pull request #N" commit, whether or not its branch is in the checkout. That check needs
-no `gh`; with `--gh`, `sync` also records the PR's changed files in `pr_files`.
+"Merge pull request #N" commit, or the merge of it by a rollup ("chore(merge): bring #N (…) into
+the rollup", as `maintenance/buildRollup.py` writes it), whether or not its branch is in the checkout.
+A PR whose branch has gained commits since the rollup was built is not marked. The check needs
+no `gh`, but a current `origin/master` (fetch first); with `--gh`, `sync` also records the PR's changed files in `pr_files`.
 
 `auditState.py sync --repo $AUDIT_REPO [--gh]` keeps a finding's branch head and diff size
-current. It marks the finding `merged` once the branch is on `origin/master`; with `--gh`, it
+current. The diff size is left as it was once the branch has merged. It marks the finding `merged` once the branch is on `origin/master`; with `--gh`, it
 also notes PR numbers and marks open PRs `pr-open`.
 
 **Coverage records** hold one line per file, lens and review:
@@ -231,6 +234,13 @@ parked findings and their questions; a searchable, sortable table of every findi
 status, severity and category); each finding's front matter and rendered body (open one with
 `#F-0123` in the URL); the active claims; the latest run logs; and the coverage by lens and session.
 Files link to `master` on GitHub and PR numbers to their PRs. It only reads the state directory.
+
+The *Trends* tab charts, per day, week or month and split by severity, the findings found (by
+`created`; optionally per 100 file reviews, from the coverage records), the findings closed (merged,
+rejected or superseded, dated by the History line that closed them), and the number open at the end
+of each period. Severity is each finding's current one. A finding created or imported already closed
+has no closing line, so it counts as closed on the day it was found. Click a severity to hide it;
+double-click to show only that one.
 
 The data is embedded in the page, so it can be served as a plain file. Bodies are rendered in the
 browser by marked and DOMPurify from cdnjs; offline, they are shown as plain text. To keep it

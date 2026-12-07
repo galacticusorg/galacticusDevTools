@@ -126,7 +126,11 @@ lines at most:
 - its `.Inc` files.
 
 `rank` already leaves out files that a fix in flight (staged, in review, waiting for Andrew,
-accepted or in an open PR) is changing. Don't add them to the group by hand. `rank --explain PATH` shows why a file ranks
+accepted or in an open PR) is changing. **Never add such a file to the group**, and never
+claim it, audit it as part of the group, record coverage for it, or stage a fix in it. You
+may read one for context, for example to follow a call. If you notice a problem in it
+anyway, add the evidence to the in-flight finding with `state finding set F-… --note …`
+rather than opening a new one. `rank --explain PATH` shows why a file ranks
 where it does, or why it is left out. Prefer a group in which several
 files rank highly. Then `state claim <paths…> --session $AUDIT_SESSION`. If any path is
 refused, drop it from the group.

@@ -159,7 +159,7 @@ import sys, yaml
 with open(sys.argv[1]) as f:
     manifest = yaml.safe_load(f)
 for suffix, entry in manifest.get('metrics', {}).items():
-    # Bespoke entries with a `direct_path` (currently only buildProfile) are handled separately below.
+    # Bespoke entries with a `direct_path` (the build profile and build history) are handled separately below.
     if entry.get('direct_path'):
         continue
     has_bench = '1' if entry.get('has_bench') else '0'
@@ -175,6 +175,15 @@ if [[ -n "${buildProfile}" ]]; then
     mkdir -p dev/bench/meta
     cp "${buildProfile}" dev/bench/meta/buildProfile.html
     echo "meta:  updated dev/bench/meta/buildProfile.html"
+fi
+# Build history: add the run's build summary to the history, using the history script and viewer from GALACTICUS_EXEC_PATH.
+# (Artifacts from runs older than the build history have no summary, and are skipped.)
+buildSummary=$(findArtifact "buildProfileSummary.json")
+if [[ -n "${buildSummary}" && -n "${GALACTICUS_EXEC_PATH}" && -f "${GALACTICUS_EXEC_PATH}/scripts/build/buildProfileHistory.py" ]]; then
+    mkdir -p dev/bench/meta
+    python3 "${GALACTICUS_EXEC_PATH}/scripts/build/buildProfileHistory.py" dev/bench/meta/buildProfileHistory.json "${buildSummary}"
+    cp "${GALACTICUS_EXEC_PATH}/scripts/build/buildProfileHistory.html" dev/bench/meta/buildProfileHistory.html
+    echo "meta:  updated dev/bench/meta/buildProfileHistory.{json,html}"
 fi
 
 echo "Processed ${processed} manifest entries; touched ${#opens[@]} per-metric pages."

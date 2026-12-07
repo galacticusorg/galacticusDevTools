@@ -307,7 +307,9 @@ def test_sync_diff_size_and_merge(repo, state):
     assert fields["status"] == "ready-for-review"
     git(repo, "merge", "-q", "--no-ff", "-m", "merge", "audit/F-0001-fix")
     run("auditState.py", "sync", "--repo", repo, "--base", "master")
-    assert common.load_finding(state, identifier)[0]["status"] == "merged"
+    fields, _ = common.load_finding(state, identifier)
+    assert fields["status"] == "merged"
+    assert fields["diff_lines"] == {"source": 2, "tests": 1}    # not overwritten by the now-empty diff
 
 
 # ------------------------------------------------------------------ usage gate
@@ -679,6 +681,51 @@ def test_sync_sees_pr_merge_with_local_branch_and_no_base(repo, state):
     assert common.load_finding(state, identifier)[0]["status"] == "merged"
 
 
+def land_in_rollup(repo, number, branch):
+    """Commit to `branch`, merge it into a rollup as buildRollup.py does, and land the rollup as GitHub does."""
+    git(repo, "checkout", "-q", "-b", branch)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix")
+    git(repo, "checkout", "-q", "-b", "rollup/x", "master")
+    git(repo, "merge", "-q", "--no-ff", "-m",
+        "chore(merge): bring #{} ({}) into the rollup".format(number, branch), branch)
+    git(repo, "checkout", "-q", "master")
+    git(repo, "merge", "-q", "--no-ff", "-m", "Merge pull request #1999 from galacticusorg/rollup/x", "rollup/x")
+
+
+def rolled_up_finding(number, branch):
+    identifier = run("auditState.py", "finding", "new", "--title", "x", "--severity", "high", "--category", "crash",
+                     "--file", "a").stdout.strip()
+    run("auditState.py", "finding", "set", identifier, "status=pr-open", "pr={}".format(number), "branch=" + branch)
+    return identifier
+
+
+@pytest.mark.parametrize("keep_branch", (True, False))
+def test_sync_sees_pr_landed_by_a_rollup(repo, state, keep_branch):
+    identifier = rolled_up_finding(1945, "fix/rolled-up")
+    other = rolled_up_finding(194, "fix/not-in-the-rollup")         # a prefix of the number that is in it
+    land_in_rollup(repo, 1945, "fix/rolled-up")
+    if not keep_branch:
+        git(repo, "branch", "-q", "-D", "fix/rolled-up")
+    run("auditState.py", "sync", "--repo", repo, "--base", "master")
+    assert common.load_finding(state, identifier)[0]["status"] == "merged"
+    assert common.load_finding(state, other)[0]["status"] == "pr-open"
+
+
+@pytest.mark.parametrize("namespace", ("refs/heads/", "refs/remotes/origin/"))
+def test_sync_leaves_a_pr_pushed_to_since_its_rollup(repo, state, namespace):
+    identifier = rolled_up_finding(1945, "fix/rolled-up")
+    land_in_rollup(repo, 1945, "fix/rolled-up")
+    git(repo, "checkout", "-q", "fix/rolled-up")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "a later push")
+    git(repo, "checkout", "-q", "master")
+    if namespace != "refs/heads/":
+        git(repo, "update-ref", namespace + "fix/rolled-up", "fix/rolled-up")
+        git(repo, "branch", "-q", "-D", "fix/rolled-up")
+    result = run("auditState.py", "sync", "--repo", repo, "--base", "master")
+    assert "PR #1945 is in a rollup" in result.stdout
+    assert common.load_finding(state, identifier)[0]["status"] == "pr-open"
+
+
 def test_staged_fixes_hold_their_files_back(repo, state):
     identifier = run("auditState.py", "finding", "new", "--title", "x", "--severity", "high", "--category", "crash",
                      "--file", "source/cooling/cole2000.F90").stdout.strip()
@@ -712,6 +759,35 @@ def test_dashboard(tmp_path, state):
                check=False).returncode == 1
 
 
+def test_dashboard_trends(tmp_path, state):
+    """The Trends data dates a finding's closing by its History, and approximates it when there is none."""
+    import auditDashboard
+    fields = {"id": "F-0001", "status": "merged", "severity": "high", "created": "2026-11-01"}
+    body = textwrap.dedent("""\
+        Text.
+
+        ## History
+
+        - 2026-11-01T10:00:00Z created (status: verified)
+        - 2026-11-05T10:00:00Z status: "verified" -> "pr-open"; pr: null -> 12
+        - 2026-11-09T10:00:00Z status: "pr-open" -> "merged"; note: PR #12 merged
+        """)
+    assert auditDashboard.resolution(fields, body) == ("2026-11-09", False)
+    assert auditDashboard.resolution(dict(fields, status="pr-open"), body) == (None, False)
+    imported = "## History\n\n- 2026-11-19T17:43:58Z imported from PLAN.md item L1 (status: merged)\n"
+    assert auditDashboard.resolution(fields, imported) == ("2026-11-01", True)
+    identifier = run("auditState.py", "finding", "new", "--title", "x", "--severity", "critical", "--category", "crash",
+                     "--file", "source/a.F90").stdout.split()[0]
+    run("auditState.py", "finding", "set", identifier, "status=rejected")
+    output = str(tmp_path / "site" / "index.html")
+    run("auditDashboard.py", "--output", output)
+    with open(output) as stream:
+        page = stream.read()
+    data = json.loads(page.split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0])
+    (entry,) = data["trends"]["findings"]
+    assert entry["severity"] == "critical" and entry["closed"] == entry["found"] and not entry["approximate"]
+
+
 def test_sync_reports_missing_branches_only_for_audit_branches(repo, state):
     other = run("auditState.py", "finding", "new", "--title", "x", "--severity", "low", "--category", "docs",
                 "--file", "a").stdout.strip()
@@ -736,3 +812,28 @@ def test_list_fix_pending_findings(state):
     run("auditState.py", "finding", "set", pending, "fix_pending=false")
     assert json.loads(run("auditState.py", "finding", "list", "--fix-pending", "--json").stdout) == []
     assert other
+
+
+def test_sync_measures_stacked_fix_against_its_parent(repo, state):
+    base = subprocess.run(["git", "-C", repo, "rev-parse", "master"], stdout=subprocess.PIPE,
+                          universal_newlines=True).stdout.strip()
+    git(repo, "checkout", "-q", "-b", "audit/F-0001-parent")
+    with open(os.path.join(repo, "source/cooling/cole2000.F90"), "a") as stream:
+        stream.write("".join("! parent {}\n".format(number) for number in range(50)))
+    git(repo, "commit", "-q", "-am", "parent fix")
+    git(repo, "checkout", "-q", "-b", "audit/F-0002-child")
+    with open(os.path.join(repo, "source/cooling/multiplier.F90"), "a") as stream:
+        stream.write("! child 1\n! child 2\n")
+    git(repo, "commit", "-q", "-am", "child fix")
+    git(repo, "checkout", "-q", "master")
+    parent = run("auditState.py", "finding", "new", "--title", "p", "--severity", "low", "--category", "docs",
+                 "--file", "a").stdout.strip()
+    child = run("auditState.py", "finding", "new", "--title", "c", "--severity", "low", "--category", "docs",
+                "--file", "b").stdout.strip()
+    run("auditState.py", "finding", "set", parent, "status=ready-for-review", "branch=audit/F-0001-parent",
+        "base=" + base[:10])
+    run("auditState.py", "finding", "set", child, "status=ready-for-review", "branch=audit/F-0002-child",
+        "base=" + base[:10], "depends_on=" + parent)
+    run("auditState.py", "sync", "--repo", repo, "--base", "master")
+    assert common.load_finding(state, parent)[0]["diff_lines"] == {"source": 50, "tests": 0}
+    assert common.load_finding(state, child)[0]["diff_lines"] == {"source": 2, "tests": 0}
