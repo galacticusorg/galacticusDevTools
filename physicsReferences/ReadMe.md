@@ -43,7 +43,9 @@ Requires `numpy` and `scipy`.
 
 Runs the model of `bensonBabul2009.py` with the alpha(j) fits adopted in Galacticus'
 `accretionDisksADAF` class, and evaluates jet efficiencies at the spins used by
-`tests.accretion_disks.exe`, printing their ratio to the values in that test.
+`tests.accretion_disks.exe`, printing their ratio to the values in that test, both for the
+alpha(j) fit and for a fixed alpha=0.1 (`viscosityOption=fixed`). Galacticus uses the Kerr
+metric factor, so the ratios should be unity for `A=kerr`.
 
 ```
 ./bensonBabul2009_galacticusAlpha.py
