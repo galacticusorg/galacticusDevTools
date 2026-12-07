@@ -67,6 +67,27 @@ datasets path.
 
 Requires `numpy`, `h5py`, and `gitpython`.
 
+### `digitizeMoffett2016EarlyTypeFraction.py`
+
+Builds `earlyTypeFractionGAMA.hdf5` (in `static/observations/morphology/` of the datasets
+repository), read by Galacticus' `morphologicalFractionGAMAMoffett2016` output analysis. It
+digitizes the spheroid-dominated (E plus S0-Sa) number fraction, and its 68.3% confidence band,
+from Fig. 5 of Moffett et al. (2016; MNRAS; 457; 1308), and inverts the Cameron (2011) binomial
+interval used for that band to find the effective number of galaxies in each stellar mass bin.
+Each line and band edge is fitted segment by segment between the plotted masses, using only the
+columns where it is clearly visible; the header comment of the script describes each step. The
+fractions are cross-checked against the separately digitized E and S0-Sa lines, and the counts
+against the two band edges and the E band, which agree to a few percent except in the lowest
+mass bin, where the band is only three pixels wide. The output records its provenance (source,
+figure URL and MD5 checksum, git revision of this script, and a timestamp) as HDF5 attributes.
+
+```
+digitizeMoffett2016EarlyTypeFraction.py [--figure f5.png] [--output earlyTypeFractionGAMA.hdf5]
+```
+
+Without `--figure`, the arXiv source of the paper (arXiv:1512.02342) is downloaded and `f5.png`
+is taken from it. Requires `numpy`, `scipy`, `h5py`, `Pillow`, and `gitpython`.
+
 ### `stellarYields/`
 
 Converters that turn published stellar nucleosynthesis yield tables into the XML
