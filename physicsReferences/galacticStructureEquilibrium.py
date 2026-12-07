@@ -39,10 +39,25 @@ Conventions that must be matched for the comparison to be meaningful
         disk I_2/I_1 = 2 R_d, and `radiusStructureSolver` is one scale length, giving exactly 1/2.
       - the spheroid's is I_2/I_3 with I_n = int rho(r) r^n dr. For a Hernquist profile I_3 diverges
         logarithmically, so the code takes its documented fallback value of 1/2 instead.
-    The Cole et al. (2000) flat-versus-spherical correction to the disk's value defaults to off and is
-    left off by the companion test, so it is not applied here.
-  * Which radius is solved for. The disk's radius is the exponential scale length; the spheroid's is the
-    Hernquist scale radius a.
+    The Cole et al. (2000) flat-versus-spherical correction to the disk's value defaults to off, and is
+    not applied here unless `--cole2000` is given (see below).
+  * Which radius is solved for. The disk is solved for at `radiusStructureSolver` scale lengths (one by
+    default, `--radiusStructureSolver`), and its specific angular momentum there is taken to be
+    `radiusStructureSolver` x I_1/I_2 = `radiusStructureSolver`/2 times its mean; the spheroid's radius is
+    the Hernquist scale radius a.
+  * The Cole et al. (2000) correction (`--cole2000`, Galacticus' `structureSolverUseCole2000Method`). The
+    disk's equilibrium condition at the solver radius R becomes
+
+        j^2 = v^2(R) R^2 + k G M_disk R,   k = V_c^2(s) s - M(<s),
+
+    where V_c^2(s) and M(<s) are the mid-plane rotation curve (G = 1) and the mass within a sphere of
+    radius s = `radiusStructureSolver` of a disk of unit mass and unit scale length. Galacticus computes the
+    latter in the thin-disk approximation, as the mass within a cylinder (see `massSphereExponentialDisk`).
+    This is the condition Galacticus intends to solve, whatever the merits of applying the correction on top
+    of a baryonic term that already uses the disk's mid-plane rotation curve. The sign of k depends on s and
+    on the disk's thickness: for the default thick disk k < 0 at s = 1, and k > 0 above s ~ 1.1. When k > 0,
+    sqrt(j^2 - k G M R) vanishes for R >= j^2/(k G M), which is the case the companion test's "started beyond
+    j^2/(k G M)" models probe: `--fortran` also emits a starting radius of twice that limit.
   * The dark matter term in the rotation curve is spherical, G M_DM(<r)/r, where M_DM is the *contracted*
     profile. The baryonic term is the rotation curve of the baryonic mass distribution, which for the
     disk is its mid-plane rotation curve, not G M(<r)/r. A composite mass distribution adds rotation curves
@@ -73,7 +88,7 @@ Fortran array initializers ready to paste into `source/tests/galactic_structure_
 with `--tolerance` it reports the sensitivity of each solution to the tabulation of the disk rotation
 curve that Galacticus interpolates.
 
-Andrew Benson, Claude (16-September-2026; thick disk added 15-October-2026).
+Andrew Benson, Claude (16-September-2026; thick disk added 15-October-2026; Cole et al. 2000 correction added 7-December-2026).
 """
 
 import argparse
@@ -158,6 +173,11 @@ besselFactorActive = besselFactorExact
 # leaves at its default. A scale height of zero selects the razor-thin disk.
 scaleHeight = 0.137
 
+# The radius, in disk scale lengths, at which the disk is solved for, and whether the Cole et al. (2000)
+# correction is applied there. Both are set from the command line.
+radiusStructureSolver = 1.0
+cole2000 = False
+
 # Gauss-Laguerre nodes and weights, used to evaluate the mid-plane vertical kernel at large wavenumber.
 laguerreNodes, laguerreWeights = roots_laguerre(80)
 
@@ -235,6 +255,26 @@ def rotationCurveSquaredThickDiskInterpolated(radius, table=None):
 rotationCurveSquaredThickDiskActive = rotationCurveSquaredThickDiskInterpolated
 
 
+def massSphereExponentialDisk(radius):
+    """Mass of an exponential disk of unit mass and unit scale length within a sphere of the given radius, as
+    Galacticus computes it: its exponential disk documents that `massEnclosedBySphere` uses the thin-disk
+    approximation, returning the mass within a *cylinder* of that radius, 1 - (1+r) exp(-r), even for a thick
+    disk. This is a convention of the calculation being checked, so it is adopted here. (For the default thick
+    disk the true spherical mass at 2.2 scale lengths is 0.6446, against 0.6454.)"""
+    return 1.0 - (1.0 + radius) * np.exp(-radius)
+
+
+def factorFlatVsSpherical(radius):
+    """The Cole et al. (2000) factor k = V_c^2(r) r - M(<r) for a disk of unit mass and unit scale length (G = 1):
+    the difference between the mid-plane rotation curve of the disk and that of a sphere enclosing the same mass,
+    expressed as a mass. Computed from the directly integrated rotation curve, not the tabulation."""
+    if scaleHeight > 0.0:
+        rotationCurveSquared = rotationCurveSquaredThickDisk(radius)
+    else:
+        rotationCurveSquared = 2.0 * besselFactorExact(0.5 * radius)
+    return rotationCurveSquared * radius - massSphereExponentialDisk(radius)
+
+
 def rotationCurveExponentialDisk(radius, mass, radiusScale):
     """Mid-plane circular velocity of an exponential disk - razor-thin if the scale height is zero."""
     if radius <= 0.0 or mass <= 0.0 or radiusScale <= 0.0:
@@ -301,8 +341,10 @@ def rotationCurveTotal(radius, halo, baryons):
     return np.sqrt(velocityDarkMatterSquared + rotationCurveBaryonic(radius, *baryons) ** 2)
 
 
-def solveEquilibrium(massHalo, concentration, massDisk, momentumSpecificDisk, massSpheroid, momentumSpecificSpheroid):
-    """Solve the coupled equilibrium condition j = v(r) r for the disk and spheroid radii.
+def solveEquilibrium(massHalo, concentration, massDisk, momentumSpecificDisk, massSpheroid, momentumSpecificSpheroid, factorCole=0.0):
+    """Solve the coupled equilibrium condition j = v(r) r for the disk and spheroid radii. The disk is solved for
+    at `radiusStructureSolver` scale lengths, and, if `factorCole` is non-zero, its condition is instead
+    j^2 = v^2(R) R^2 + k G M_disk R (see the module header). The disk radius returned is its scale length.
 
     The two radii are coupled: each component's equilibrium radius depends on the total rotation curve,
     which depends on both radii and on the contraction they jointly drive. The system is solved by
@@ -319,6 +361,16 @@ def solveEquilibrium(massHalo, concentration, massDisk, momentumSpecificDisk, ma
             return rotationCurveTotal(radius, halo, baryons) * radius - momentumSpecific
         return brentq(root, 1.0e-8 * radiusVirialHalo, radiusVirialHalo, xtol=1.0e-16, rtol=1.0e-14)
 
+    def residualDisk(radiusSolve, baryons):
+        """Fractional residual of the disk's equilibrium condition at the solver radius."""
+        velocity = rotationCurveTotal(radiusSolve, halo, baryons)
+        return (velocity**2 * radiusSolve**2 + factorCole * gravitationalConstant * massDisk * radiusSolve) / momentumSpecificDisk**2 - 1.0
+
+    def radiusDiskForAngularMomentum(baryons):
+        """Disk scale length whose solver radius satisfies the disk's equilibrium condition."""
+        radiusSolve = brentq(lambda radius: residualDisk(radius, baryons), 1.0e-8 * radiusVirialHalo, radiusVirialHalo, xtol=1.0e-16, rtol=1.0e-14)
+        return radiusSolve / radiusStructureSolver
+
     # Initial guess: each component alone in the uncontracted halo.
     def rotationCurveUncontracted(radius):
         return np.sqrt(gravitationalConstant * fractionDarkMatter * massNFW(radius, massHalo, radiusVirialHalo, concentration) / radius)
@@ -332,11 +384,11 @@ def solveEquilibrium(massHalo, concentration, massDisk, momentumSpecificDisk, ma
             rtol=1.0e-14,
         )
 
-    radiusDisk = radiusUncontracted(momentumSpecificDisk)
+    radiusDisk = radiusUncontracted(momentumSpecificDisk) / radiusStructureSolver
     radiusSpheroid = radiusUncontracted(momentumSpecificSpheroid)
     for _ in range(200):
         baryons = (massDisk, radiusDisk, massSpheroid, radiusSpheroid)
-        radiusDiskNew = radiusForAngularMomentum(momentumSpecificDisk, baryons)
+        radiusDiskNew = radiusDiskForAngularMomentum(baryons)
         baryons = (massDisk, radiusDiskNew, massSpheroid, radiusSpheroid)
         radiusSpheroidNew = radiusForAngularMomentum(momentumSpecificSpheroid, baryons)
         change = max(abs(np.log(radiusDiskNew / radiusDisk)), abs(np.log(radiusSpheroidNew / radiusSpheroid)))
@@ -348,13 +400,12 @@ def solveEquilibrium(massHalo, concentration, massDisk, momentumSpecificDisk, ma
     # Confirm that what was returned actually solves the equilibrium condition. The loop above tests only
     # that successive iterates stopped moving, which a converged *wrong* fixed point would also satisfy.
     baryons = (massDisk, radiusDisk, massSpheroid, radiusSpheroid)
-    for name, radius, momentumSpecific in (
-        ("disk", radiusDisk, momentumSpecificDisk),
-        ("spheroid", radiusSpheroid, momentumSpecificSpheroid),
-    ):
-        residual = abs(rotationCurveTotal(radius, halo, baryons) * radius / momentumSpecific - 1.0)
-        if residual > 1.0e-10:
-            raise RuntimeError(f"{name} radius does not satisfy j = v(r) r: residual {residual:.3e}")
+    residual = abs(residualDisk(radiusStructureSolver * radiusDisk, baryons))
+    if residual > 1.0e-10:
+        raise RuntimeError(f"disk radius does not satisfy its equilibrium condition: residual {residual:.3e}")
+    residual = abs(rotationCurveTotal(radiusSpheroid, halo, baryons) * radiusSpheroid / momentumSpecificSpheroid - 1.0)
+    if residual > 1.0e-10:
+        raise RuntimeError(f"spheroid radius does not satisfy j = v(r) r: residual {residual:.3e}")
     return radiusDisk, radiusSpheroid
 
 
@@ -379,8 +430,20 @@ massHaloReference = 1.0e12
 # that it settles well inside the disk and the two components probe different parts of the rotation curve.
 ratioMassSpheroidDisk = 0.25
 ratioMomentumSpheroidDisk = 0.25
-# Both components pass half of their mean specific angular momentum to the solver.
+# The spheroid passes half of its mean specific angular momentum to the solver. The disk passes
+# `radiusStructureSolver` x I_1/I_2 = `radiusStructureSolver`/2 of its mean (see `ratioAngularMomentumDisk`).
 ratioAngularMomentumSolverRadius = 0.5
+
+
+def ratioAngularMomentumDisk():
+    """The ratio of the disk's specific angular momentum at the solver radius to its mean: `radiusStructureSolver`
+    x I_1/I_2, with I_n = int Sigma(R) R^n dR, which for an exponential disk is `radiusStructureSolver`/2."""
+    return 0.5 * radiusStructureSolver
+
+
+def factorColeActive():
+    """The Cole et al. (2000) factor in use: zero unless `--cole2000` is given."""
+    return factorFlatVsSpherical(radiusStructureSolver) if cole2000 else 0.0
 # The models added purely to exercise the scaling with halo mass.
 massHaloScalingGrid = [1.0e11, 1.0e13]
 concentrationScaling = 10.0
@@ -402,14 +465,23 @@ def solveModel(massHalo, concentration, spin, fractionMassDisk):
     massSpheroid = ratioMassSpheroidDisk * massDisk
     momentumSpecificMeanDisk = momentumSpecificHalo(massHalo, spin)
     momentumSpecificMeanSpheroid = ratioMomentumSpheroidDisk * momentumSpecificMeanDisk
+    factorCole = factorColeActive()
+    momentumSpecificDisk = ratioAngularMomentumDisk() * momentumSpecificMeanDisk
     radiusDisk, radiusSpheroid = solveEquilibrium(
         massHalo,
         concentration,
         massDisk,
-        ratioAngularMomentumSolverRadius * momentumSpecificMeanDisk,
+        momentumSpecificDisk,
         massSpheroid,
         ratioAngularMomentumSolverRadius * momentumSpecificMeanSpheroid,
+        factorCole,
     )
+    # For k > 0, the solver radius beyond which j^2 - k G M R is negative, expressed as a disk scale length and
+    # doubled: a starting radius from which the uncorrected treatment would find no specific angular momentum.
+    if factorCole > 0.0:
+        radiusDiskStart = 2.0 * momentumSpecificDisk**2 / (factorCole * gravitationalConstant * massDisk) / radiusStructureSolver
+    else:
+        radiusDiskStart = 0.0
     return {
         "massHalo": massHalo,
         "spin": spin,
@@ -420,6 +492,7 @@ def solveModel(massHalo, concentration, spin, fractionMassDisk):
         "angularMomentumSpheroid": massSpheroid * momentumSpecificMeanSpheroid,
         "radiusDisk": radiusDisk,
         "radiusSpheroid": radiusSpheroid,
+        "radiusDiskStart": radiusDiskStart,
     }
 
 
@@ -491,9 +564,10 @@ def reportTolerance(results):
                 result["massHalo"],
                 result["concentration"],
                 result["massDisk"],
-                ratioAngularMomentumSolverRadius * result["angularMomentumDisk"] / result["massDisk"],
+                ratioAngularMomentumDisk() * result["angularMomentumDisk"] / result["massDisk"],
                 result["massSpheroid"],
                 ratioAngularMomentumSolverRadius * result["angularMomentumSpheroid"] / result["massSpheroid"],
+                factorColeActive(),
             )
         finally:
             besselFactorActive = besselFactorExact
@@ -523,11 +597,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fortran", action="store_true", help="emit the reference values as Fortran array initializers")
     parser.add_argument("--tolerance", action="store_true", help="report the sensitivity to the rotation curve tabulation")
+    parser.add_argument("--cole2000", action="store_true", help="apply the Cole et al. (2000) flat-versus-spherical correction to the disk")
+    parser.add_argument("--radiusStructureSolver", type=float, default=1.0, help="radius, in disk scale lengths, at which the disk is solved for (default: 1, Galacticus' default)")
     parser.add_argument("--scaleHeight", type=float, default=0.137, help="disk scale height in units of its scale length; zero for a razor-thin disk (default: 0.137, Galacticus' default)")
     options = parser.parse_args()
 
-    global scaleHeight, thickDiskTable
+    global scaleHeight, thickDiskTable, cole2000, radiusStructureSolver
     scaleHeight = options.scaleHeight
+    cole2000 = options.cole2000
+    radiusStructureSolver = options.radiusStructureSolver
+    if cole2000:
+        print(f"Cole et al. (2000) factor k at {radiusStructureSolver} scale lengths: {factorFlatVsSpherical(radiusStructureSolver):.10f}", file=sys.stderr)
     if scaleHeight > 0.0:
         thickDiskTable = thickDiskTabulation(thickDiskPointsPerDecade)
         checkThickDiskTabulation()
@@ -548,6 +628,8 @@ def main():
         emit("angularMomentumSpheroid", [r["angularMomentumSpheroid"] for r in results])
         emit("radiusDiskReference", [r["radiusDisk"] for r in results])
         emit("radiusSpheroidReference", [r["radiusSpheroid"] for r in results])
+        if cole2000:
+            emit("radiusDiskStart", [r["radiusDiskStart"] for r in results])
     else:
         print(f"{'M_halo':>10} {'c':>6} {'spin':>6} {'M_disk':>11} {'M_sph':>11} {'r_disk/Mpc':>14} {'r_sph/Mpc':>14}")
         for r in results:
