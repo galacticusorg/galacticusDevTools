@@ -88,6 +88,26 @@ digitizeMoffett2016EarlyTypeFraction.py [--figure f5.png] [--output earlyTypeFra
 Without `--figure`, the arXiv source of the paper (arXiv:1512.02342) is downloaded and `f5.png`
 is taken from it. Requires `numpy`, `scipy`, `h5py`, `Pillow`, and `gitpython`.
 
+### `digitizeGunawardhana2013HalphaLuminosityFunctionSDSS.py`
+
+Builds `hAlphaLuminosityFunctionGunawardhana13SDSS.hdf5` (in `static/observations/luminosityFunctions/`
+of the datasets repository), read by Galacticus' `luminosityFunctionGunawardhana2013SDSS` output
+analysis. It reads the SDSS-DR7 z<0.1 Hα luminosity function from Fig. 11a of Gunawardhana et al.
+(2013; MNRAS; 433; 2764). That figure is vector graphics, so the script interprets the path
+operators of its PDF content stream directly: the axes are calibrated from the major tick marks,
+each value is the centroid of its triangle marker (checked against the midpoint of its error bar),
+and each error is half the separation of the error bar caps. Only the filled points, which the
+authors used in their fit, are kept; the two open points below 10^31.5 W are incomplete. Values
+are converted from per dex to per ln(L), and the output records its provenance (source, figure
+URL and MD5 checksum, git revision of this script, and a timestamp) as HDF5 attributes.
+
+```
+digitizeGunawardhana2013HalphaLuminosityFunctionSDSS.py [--figure Figure11a.pdf] [--output hAlphaLuminosityFunctionGunawardhana13SDSS.hdf5]
+```
+
+Without `--figure`, the arXiv source of the paper (arXiv:1305.5308) is downloaded and
+`Figures_all/Figure11a.pdf` is taken from it. Requires `numpy`, `h5py`, and `gitpython`.
+
 ### `stellarYields/`
 
 Converters that turn published stellar nucleosynthesis yield tables into the XML

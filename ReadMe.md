@@ -94,6 +94,7 @@ The tools are grouped by purpose into the directories below. Each directory's
 * `convertSKIRTOR.py` — Converts the SKIRTOR AGN dusty torus SED library into the HDF5 tabulation Galacticus reads.
 * `convertCLUMPY.py` — Converts the CLUMPY AGN clumpy torus SED library into the orientation-averaged HDF5 tabulation Galacticus reads.
 * `digitizeMoffett2016EarlyTypeFraction.py` — Digitizes the GAMA spheroid-dominated number fraction of Moffett et al. (2016) into the dataset of the `morphologicalFractionGAMAMoffett2016` analysis.
+* `digitizeGunawardhana2013HalphaLuminosityFunctionSDSS.py` — Reads the SDSS Hα luminosity function of Gunawardhana et al. (2013) from its vector figure into the dataset of the `luminosityFunctionGunawardhana2013SDSS` analysis.
 * `stellarYields/` — Converts published stellar yield tables into the XML formats Galacticus reads.
 
 ## License
