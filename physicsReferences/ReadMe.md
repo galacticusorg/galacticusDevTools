@@ -571,6 +571,22 @@ second-order term is a meaningful fraction of the first. `--fortran` emits the r
 
 Requires `numpy` and `scipy`.
 
+### `kummer2018DecelerationFactor.py`
+
+Independent reference values for the Kummer et al. (2018) SIDM deceleration factor, chi_d, used by
+`tests.SIDM_Kummer_deceleration.exe`. The cross section is the velocity-dependent form of
+`darkMatterParticleSIDMVelocityDependent`, for which chi_d is independent of the normalization sigma_0.
+The points have v >> w, where the cross section is sharply forward-peaked and, at small x, chi_d is a
+near-cancellation, so it is sensitive to errors in the integral. The integral of equation (chid), with
+both its forward and backward terms, is evaluated two independent ways (directly in theta, and in
+u = 1 - cos theta, which removes the sin theta), and the script asserts that they agree to 1e-9.
+
+```
+./kummer2018DecelerationFactor.py
+```
+
+Requires `scipy`.
+
 ## Spectra and dust
 
 ### `ccm89Check.py`
