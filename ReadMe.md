@@ -96,6 +96,7 @@ The tools are grouped by purpose into the directories below. Each directory's
 * `digitizeMoffett2016EarlyTypeFraction.py` — Digitizes the GAMA spheroid-dominated number fraction of Moffett et al. (2016) into the dataset of the `morphologicalFractionGAMAMoffett2016` analysis.
 * `digitizeGunawardhana2013HalphaLuminosityFunctionSDSS.py` — Reads the SDSS Hα luminosity function of Gunawardhana et al. (2013) from its vector figure into the dataset of the `luminosityFunctionGunawardhana2013SDSS` analysis.
 * `binKormendyHo2013.py` — Computes the binned black hole-bulge mass relation of Kormendy & Ho (2013) used by the `blackHoleBulgeRelation` analysis.
+* `extractBaldry2004ColorDistributions.py` — Extracts the Baldry et al. (2004) u-r color distributions used by the `colorDistributionSDSS` analysis from the paper's PostScript figures.
 * `stellarYields/` — Converts published stellar yield tables into the XML formats Galacticus reads.
 
 ## License
