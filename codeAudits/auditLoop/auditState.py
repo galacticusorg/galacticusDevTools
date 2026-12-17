@@ -394,8 +394,11 @@ def sync_by_pr(arguments, root, fields, body):
                 changes.append(("pr_files", files))
     changes = [(key, value) for key, value in changes if fields.get(key) != value]
     if changes:
-        description = "; ".join("{}: {}".format(key, json.dumps(value) if key != "pr_files"
-                                                else "{} files".format(len(value))) for key, value in changes)
+        # Record the old value too ("status: "pr-open" -> "merged""), as other status changes do: the
+        # dashboard dates a finding's closing by the History line that moved it into its closed status.
+        description = "; ".join("{}: {} -> {}".format(key, json.dumps(fields.get(key)), json.dumps(value))
+                                if key != "pr_files" else "{}: {} files".format(key, len(value))
+                                for key, value in changes)
         for key, value in changes:
             fields[key] = value
         common.save_finding(root, fields, add_history(body, "sync: " + description))
