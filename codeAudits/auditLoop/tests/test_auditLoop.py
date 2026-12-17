@@ -606,7 +606,11 @@ def test_sync_marks_imported_pr_merged_from_merge_commit(repo, state):
         "fix/not-here")
     git(repo, "branch", "-q", "-D", "fix/not-here")
     run("auditState.py", "sync", "--repo", repo, "--base", "master")
-    assert common.load_finding(state, identifier)[0]["status"] == "merged"
+    fields, body = common.load_finding(state, identifier)
+    assert fields["status"] == "merged"
+    assert 'sync: status: "pr-open" -> "merged"' in body
+    import auditDashboard
+    assert auditDashboard.resolution(fields, body) == (fields["updated"][:10], False)
 
 
 def test_import_refresh_updates_titles_and_questions_but_not_edits(repo, state, tmp_path):
@@ -776,6 +780,10 @@ def test_dashboard_trends(tmp_path, state):
     assert auditDashboard.resolution(dict(fields, status="pr-open"), body) == (None, False)
     imported = "## History\n\n- 2026-11-19T17:43:58Z imported from PLAN.md item L1 (status: merged)\n"
     assert auditDashboard.resolution(fields, imported) == ("2026-11-01", True)
+    # Lines written by `sync` before it recorded the old status are still read as closing the finding.
+    for legacy in ('sync: status: "merged"', 'sync: status: "merged"; pr_files: 6 files'):
+        synced = imported + "- 2026-12-15T20:39:21Z " + legacy + "\n"
+        assert auditDashboard.resolution(fields, synced) == ("2026-12-15", False)
     identifier = run("auditState.py", "finding", "new", "--title", "x", "--severity", "critical", "--category", "crash",
                      "--file", "source/a.F90").stdout.split()[0]
     run("auditState.py", "finding", "set", identifier, "status=rejected")

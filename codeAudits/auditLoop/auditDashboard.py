@@ -78,6 +78,8 @@ def coverage_summary(root):
 CLOSED_STATUSES = ["merged", "rejected", "superseded"]
 HISTORY_LINE = re.compile(r"^- (\d{4}-\d\d-\d\d)\S* (.*)$")
 STATUS_CHANGE = re.compile(r'status: "?([a-z-]+)"? -> "?([a-z-]+)"?')
+# Before 2026-12-17, `auditState.py sync` recorded a PR found merged by its number without the old status.
+STATUS_SYNC_LEGACY = re.compile(r'^sync: status: "([a-z-]+)"(?:;|$)')
 
 
 def resolution(fields, body):
@@ -99,6 +101,9 @@ def resolution(fields, body):
         for change in STATUS_CHANGE.finditer(match.group(2)):
             if change.group(2) == status and change.group(1) != status:
                 closed = match.group(1)
+        legacy = STATUS_SYNC_LEGACY.match(match.group(2))
+        if legacy and legacy.group(1) == status:
+            closed = match.group(1)
     if closed:
         return closed, False
     return str(fields.get("created") or "")[:10] or None, True
