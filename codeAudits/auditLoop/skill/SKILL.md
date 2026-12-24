@@ -16,7 +16,7 @@ meaning `$AUDIT_PYTHON $AUDIT_TOOLS/auditState.py …`, `… prioritize.py …` 
 |---|---|
 | `run` (the launcher's prompt gives the settings) | the unattended loop: sections 1–5 |
 | `once [path or directory]` | one iteration (section 3) on that target, or on the top-ranked group if none is given, with the user watching. Skip the usage gate. Run `$AUDIT_STATE_SYNC` (if set) before and after, and report back at the end |
-| `status` | `bash -c "$AUDIT_STATE_SYNC"` if it is set, `state sync --repo $AUDIT_REPO`, `state index`, `gate status`; summarize the backlog and what is in flight |
+| `status` | `bash -c "$AUDIT_STATE_SYNC"` if it is set, `state conflicts`, `state sync --repo $AUDIT_REPO`, `state index`, `gate status`; summarize the backlog and what is in flight |
 
 In `run` mode, the launcher's prompt supplies the session id, deadline, done file, checkout,
 work directory, lenses, backlog cap and `-j`. The same values are in the environment
@@ -65,8 +65,9 @@ work directory, lenses, backlog cap and `-j`. The same values are in the environ
    file, and end. Then run `gate mark --session
    $AUDIT_SESSION --label start`.
 3. Sync the state: if `$AUDIT_STATE_SYNC` is set (machines with no Dropbox client),
-   run it first (`bash -c "$AUDIT_STATE_SYNC"`), then `state sync --repo $AUDIT_REPO` and
-   `state index`. Then
+   run it first (`bash -c "$AUDIT_STATE_SYNC"`), then `state conflicts` (it re-files a
+   finding that lost an id collision with another machine; pass on anything it reports as
+   left for a hand merge), then `state sync --repo $AUDIT_REPO` and `state index`. Then
    `state backlog --max $AUDIT_BACKLOG_MAX`. Exit 1 means the review queue is full: run in
    **find-only mode**, which skips steps 3.6 and 3.7.
 4. Set up the worktree, a single persistent one that is reused across runs so builds stay
