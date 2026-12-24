@@ -5,6 +5,7 @@ temporary directory, so they need git but no Galacticus checkout.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -181,6 +182,108 @@ def test_conflicted_copies_are_reported(state):
     findings, problems = common.list_findings(state)
     assert len(findings) == 1
     assert any("conflicted copy" in problem for problem in problems)
+
+
+def new_finding(title, path="source/a.F90"):
+    return run("auditState.py", "finding", "new", "--title", title, "--severity", "low", "--category", "docs",
+               "--file", path).stdout.strip()
+
+
+def lose_to_collision(state, identifier, name, title, path="source/b.F90"):
+    """Simulate another machine filing a different finding under the same id before the state synced:
+    the sync keeps that one, and leaves this machine's file as a conflict copy called `name`."""
+    main = common.finding_path(state, identifier)
+    saved = open(main).read()
+    os.remove(main)
+    time.sleep(1.1)   # so the two findings have different `created` times
+    assert new_finding(title, path) == identifier
+    write(os.path.join(state, "findings", name), saved)
+
+
+def test_conflict_names():
+    assert common.conflict_original("F-0911.md.dropbox-conflict1") == "F-0911.md"
+    assert common.conflict_original("F-0911.md.login1-conflict12") == "F-0911.md"
+    assert common.conflict_original("F-0911.md.node.example.org-conflict2") == "F-0911.md"
+    assert common.conflict_original("F-0001 (abenson's conflicted copy 2026-11-07).md") == "F-0001.md"
+    assert common.conflict_original("run-usage.jsonl.dropbox-conflict3") == "run-usage.jsonl"
+    for name in ("F-0911.md", "INDEX.md", "conflict.md", "F-0911.md.conflict1"):
+        assert common.conflict_original(name) is None
+
+
+def test_conflict_copy_of_a_different_finding_is_refiled(state):
+    # Two machines both filed F-0001: this machine's file lost, and the sync left it as a copy.
+    lost = new_finding("Split from F-0539: tree events")
+    run("auditState.py", "finding", "set", lost, "status=fix-staged", "branch=fix/events")
+    lose_to_collision(state, lost, "F-0001.md.dropbox-conflict1", "Einstein radius leak")
+    findings, problems = common.list_findings(state)
+    assert any("F-0001.md.dropbox-conflict1" in problem for problem in problems)
+
+    dry = run("auditState.py", "conflicts", "--dry-run").stdout
+    assert "would re-file" in dry and "fix/events" in dry
+    assert os.path.exists(os.path.join(state, "findings", "F-0001.md.dropbox-conflict1"))
+
+    result = run("auditState.py", "conflicts").stdout
+    assert "re-filed as F-0002" in result and "fix/events" in result
+    assert not os.path.exists(os.path.join(state, "findings", "F-0001.md.dropbox-conflict1"))
+    refiled, body = common.load_finding(state, "F-0002")
+    assert refiled["title"] == "Split from F-0539: tree events"
+    assert refiled["status"] == "fix-staged" and refiled["branch"] == "fix/events"
+    assert refiled["refiled_from"] == "F-0001"
+    assert "re-filed from F-0001" in body and "status: \"verified\" -> \"fix-staged\"" in body
+    winner, body = common.load_finding(state, "F-0001")
+    assert winner["title"] == "Einstein radius leak"
+    assert "re-filed as F-0002" in body
+    assert common.list_findings(state)[1] == []
+    assert run("auditState.py", "conflicts").stdout == ""
+
+
+def test_conflict_refile_is_not_repeated(state):
+    lost = new_finding("First")
+    path = os.path.join(state, "findings", "F-0001.md.dropbox-conflict1")
+    lose_to_collision(state, lost, "F-0001.md.dropbox-conflict1", "Second", "source/a.F90")
+    saved = open(path).read()
+    assert "re-filed as F-0002" in run("auditState.py", "conflicts").stdout
+    # An interrupted run re-filed it but left the copy behind.
+    open(path, "w").write(saved)
+    result = run("auditState.py", "conflicts").stdout
+    assert "already re-filed as F-0002" in result
+    assert not os.path.exists(path)
+    assert sorted(fields["id"] for fields, _ in common.list_findings(state)[0]) == ["F-0001", "F-0002"]
+
+
+def test_conflict_copy_of_the_same_finding(state):
+    identifier = new_finding("One finding")
+    main = common.finding_path(state, identifier)
+    stale = os.path.join(state, "findings", "F-0001 (abenson's conflicted copy 2026-12-24).md")
+    shutil.copy(main, stale)
+    run("auditState.py", "finding", "set", identifier, "status=parked", "--note", "edited here")
+    # An older edit whose history the main file already has: deleted.
+    assert "older edit of F-0001, with nothing" in run("auditState.py", "conflicts").stdout
+    assert not os.path.exists(stale)
+    # An edit made on the other machine, which the main file lacks: left for a hand merge.
+    shutil.copy(main, stale)
+    with open(stale, "a") as stream:
+        stream.write("- 2026-12-24T00:00:00Z note: edited on the other machine\n")
+    result = run("auditState.py", "conflicts").stdout
+    assert "left for a hand merge" in result and "edited on the other machine" in result
+    assert os.path.exists(stale)
+    assert len(common.list_findings(state)[0]) == 1
+
+
+def test_conflict_copies_of_index_and_logs(state):
+    new_finding("x")
+    run("auditState.py", "index")
+    write(os.path.join(state, "INDEX.md.dropbox-conflict1"), "old index\n")
+    write(os.path.join(state, "runs", "r-usage.jsonl"), '{"a": 1}\n{"a": 2}\n')
+    write(os.path.join(state, "runs", "r-usage.jsonl.login1-conflict1"), '{"a": 1}\n{"a": 3}\n')
+    write(os.path.join(state, "runs", "r.md.dropbox-conflict1"), "old summary\n")
+    result = run("auditState.py", "conflicts").stdout
+    assert "INDEX.md.dropbox-conflict1: deleted" in result
+    assert "merged 1 line(s)" in result
+    assert "runs/r.md.dropbox-conflict1: left for a hand merge" in result
+    assert open(os.path.join(state, "runs", "r-usage.jsonl")).read() == '{"a": 1}\n{"a": 2}\n{"a": 3}\n'
+    assert os.path.exists(os.path.join(state, "runs", "r.md.dropbox-conflict1"))
+    assert not os.path.exists(os.path.join(state, "INDEX.md.dropbox-conflict1"))
 
 
 def test_review_order_easiest_first_and_parents_first():

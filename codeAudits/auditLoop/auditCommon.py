@@ -50,7 +50,7 @@ FIELD_ORDER = [
     "id", "title", "status", "severity", "confidence", "complexity", "category",
     "files", "affects_reference_models", "branch", "base", "head", "depends_on",
     "diff_lines", "review_rounds", "pr", "pr_files", "questions_for_andrew", "plan_id", "found_by",
-    "created", "updated",
+    "refiled_from", "created", "updated",
 ]
 
 
@@ -166,6 +166,36 @@ def format_front_matter(fields, body):
 
 FINDING_NAME = re.compile(r"^(F-\d{4,})\.md$")
 
+# Sync conflict copies. rclone bisync (machines without a Dropbox client) appends a suffix,
+# `F-0123.md.dropbox-conflict1` or `F-0123.md.<host>-conflict1`; the Dropbox client inserts one,
+# `F-0123 (abenson's conflicted copy 2026-11-07).md`.
+CONFLICT_RCLONE = re.compile(r"^(?P<original>[^.]+\.[A-Za-z0-9]+)\..+-conflict\d+$")
+CONFLICT_DROPBOX = re.compile(r"^(?P<stem>.+?) \([^()]*conflicted copy[^()]*\)(?P<extension>\.[^.]+)?$")
+
+
+def conflict_original(name):
+    """The name of the file that `name` is a sync conflict copy of, or None if it is not one."""
+    match = CONFLICT_RCLONE.match(name)
+    if match:
+        return match.group("original")
+    match = CONFLICT_DROPBOX.match(name)
+    if match:
+        return match.group("stem") + (match.group("extension") or "")
+    return None
+
+
+def conflict_copies(root):
+    """All sync conflict copies in the state directory, as (directory, copy name, original name),
+    with the directory relative to `root`."""
+    copies = []
+    for directory, subdirectories, names in os.walk(root):
+        subdirectories[:] = sorted(name for name in subdirectories if not name.startswith("."))
+        for name in sorted(names):
+            original = conflict_original(name)
+            if original:
+                copies.append((os.path.relpath(directory, root), name, original))
+    return copies
+
 
 def finding_path(root, identifier):
     return os.path.join(root, "findings", identifier + ".md")
@@ -192,8 +222,8 @@ def list_findings(root):
     for name in sorted(os.listdir(directory)):
         if name.startswith("."):
             continue
-        if "conflicted copy" in name:
-            problems.append("Dropbox conflicted copy: findings/{} (merge it by hand, then delete it)".format(name))
+        if conflict_original(name):
+            problems.append("sync conflict copy: findings/{} (`auditState.py conflicts` resolves it)".format(name))
             continue
         if not FINDING_NAME.match(name):
             if name.endswith(".md"):
