@@ -7,6 +7,10 @@ The [`auditLoop/`](auditLoop/ReadMe.md) directory holds the tooling for a recurr
 unattended audit run by Claude Code: the `galacticus-audit` skill, file prioritization,
 finding and coverage tracking in a shared (Dropbox) state directory, and a usage gate.
 
+The [`auditReview/`](auditReview/ReadMe.md) directory holds `auditReview`, a command that
+opens every file changed in a git worktree, which may be on another machine, in a new Emacs
+with the changes marked.
+
 ### `classContractSweep.py`
 
 Sweeps a Galacticus checkout for ways in which implementations of one
