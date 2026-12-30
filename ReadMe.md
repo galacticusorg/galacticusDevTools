@@ -68,6 +68,7 @@ The tools are grouped by purpose into the directories below. Each directory's
 
 ### [`codeAudits/`](codeAudits/ReadMe.md) — code audits
 
+* `alignmentCheck.py` — Reports misaligned code in the changed parts of Galacticus Fortran files.
 * `classContractSweep.py` — Finds ways implementations of a `functionClass` disagree with each other or with their consumers.
 * `namingAudit.py` — Audits spelling and naming-convention consistency across the code base.
 * `auditReview/` — Opens every file changed in a worktree, which may be on another machine, in a new Emacs with the changes marked by `diff-hl`.
