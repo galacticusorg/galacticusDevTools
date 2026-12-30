@@ -16,7 +16,7 @@ meaning `$AUDIT_PYTHON $AUDIT_TOOLS/auditState.py …`, `… prioritize.py …` 
 |---|---|
 | `run` (the launcher's prompt gives the settings) | the unattended loop: sections 1–5 |
 | `once [path or directory]` | one iteration (section 3) on that target, or on the top-ranked group if none is given, with the user watching. Skip the usage gate. Run `$AUDIT_STATE_SYNC` (if set) before and after, and report back at the end |
-| `status` | `bash -c "$AUDIT_STATE_SYNC"` if it is set, `state sync --repo $AUDIT_REPO`, `state index`, `gate status`; summarize the backlog and what is in flight |
+| `status` | `bash -c "$AUDIT_STATE_SYNC"` if it is set, `state conflicts`, `state sync --repo $AUDIT_REPO`, `state index`, `gate status`; summarize the backlog and what is in flight |
 
 In `run` mode, the launcher's prompt supplies the session id, deadline, done file, checkout,
 work directory, lenses, backlog cap and `-j`. The same values are in the environment
@@ -65,8 +65,9 @@ work directory, lenses, backlog cap and `-j`. The same values are in the environ
    file, and end. Then run `gate mark --session
    $AUDIT_SESSION --label start`.
 3. Sync the state: if `$AUDIT_STATE_SYNC` is set (machines with no Dropbox client),
-   run it first (`bash -c "$AUDIT_STATE_SYNC"`), then `state sync --repo $AUDIT_REPO` and
-   `state index`. Then
+   run it first (`bash -c "$AUDIT_STATE_SYNC"`), then `state conflicts` (it re-files a
+   finding that lost an id collision with another machine; pass on anything it reports as
+   left for a hand merge), then `state sync --repo $AUDIT_REPO` and `state index`. Then
    `state backlog --max $AUDIT_BACKLOG_MAX`. Exit 1 means the review queue is full: run in
    **find-only mode**, which skips steps 3.6 and 3.7.
 4. Set up the worktree, a single persistent one that is reused across runs so builds stay
@@ -250,10 +251,18 @@ state finding set F-NNNN branch=audit/F-NNNN-short-slug base=${base:0:10}
    change, say by how much in the body.
 3. Run `./scripts/aux/auditTestMarkers.py --check` and
    `python3 scripts/doc/extractContributors.py --check` when a test or marker changed.
-4. Commit: one commit per fix (a separate test commit is fine). The message says what was
+4. Run `$AUDIT_PYTHON $AUDIT_TOOLS/../alignmentCheck.py --repo "$wt" --base "$base"` and fix, by
+   hand, everything it reports in lines you wrote (for a stacked fix, give the parent branch as
+   the base). Leave a block that was already misaligned as it was, unless your change touches
+   its layout. Then read the changed code once for what the tool can't see: no wider columns
+   than needed, matching `%` and brackets in adjacent expressions, one term per line,
+   operator first, in long expressions, and `dimension(:,:  )` padded to match a neighboring
+   array only if the two share those indices. Don't realign or sort code that your change does
+   not touch: it adds noise to the diff. Do not run the formatters.
+5. Commit: one commit per fix (a separate test commit is fine). The message says what was
    wrong, the evidence, how it was verified, and that it was found and fixed by an
    unattended Claude Code audit run.
-5. `state finding set F-NNNN status=fix-staged head=<sha>`, then fill in `## Fix and tests`.
+6. `state finding set F-NNNN status=fix-staged head=<sha>`, then fill in `## Fix and tests`.
    Re-check `complexity` against the staged diff (`git diff --stat "$base"`, source lines,
    tests excluded) and the rubric in 3.4. The label was set before the fix existed, and it
    sets Andrew's review order. `state sync` flags a label that is too low for the diff.
@@ -274,6 +283,8 @@ notes, and move on. Always leave the worktree clean and detached:
 - where self-review says "go to the user" (a finding for the user, a point disputed twice,
   the round cap, a round with no change), set `status=parked` instead, record the open
   points under `questions_for_andrew`, and move on.
+
+If the review changed any Fortran, run the alignment check of 3.6 again before accepting.
 
 On `VERDICT: ACCEPT`, set `status=ready-for-review review_rounds=N head=<sha>` and add a
 summary to the `## Review` section: what the reviewer checked, and what was fixed or

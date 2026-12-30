@@ -108,6 +108,43 @@ digitizeGunawardhana2013HalphaLuminosityFunctionSDSS.py [--figure Figure11a.pdf]
 Without `--figure`, the arXiv source of the paper (arXiv:1305.5308) is downloaded and
 `Figures_all/Figure11a.pdf` is taken from it. Requires `numpy`, `h5py`, and `gitpython`.
 
+### `binKormendyHo2013.py`
+
+Computes the binned black hole-bulge mass relation in `blackHoleMassVsBulgeMass_KormendyHo2013.hdf5`
+(in `static/observations/blackHoles/` of the datasets repository), read by Galacticus'
+`blackHoleBulgeRelation` output analysis. The per-galaxy masses of Kormendy & Ho (2013; ARA&A; 51; 511)
+are already in that file. In each of its bulge-mass bins (`massBulgeBinned`), the script computes the
+unweighted mean of log10(M_BH), which is the quantity the analysis computes for model galaxies, and
+its standard error, s/sqrt(N). It drops placeholder rows (all masses and errors zero), and records
+its provenance (this script and its git revision, and a timestamp) as HDF5 attributes.
+
+```
+binKormendyHo2013.py [FILE] [--check]
+```
+
+`FILE` defaults to the file under `$GALACTICUS_DATA_PATH`, which is rewritten in place. With `--check`
+nothing is written: the script reports any difference between the stored and recomputed values, and
+exits with status 1 if there is one. Requires `numpy` and `h5py`.
+
+### `extractBaldry2004ColorDistributions.py`
+
+Extracts the u-r color distributions in `colorDistributionsBaldry2004.hdf5` (in
+`static/observations/galaxyColors/` of the datasets repository), read by Galacticus' `colorDistributionSDSS` output
+analysis. The arXiv source of Baldry et al. (2004; ApJ; 600; 681; astro-ph/0309710) includes Figures 3 and 4 as the
+PostScript written by IDL, in which every plotted point and error bar is a vector path. For each of the sixteen panels
+(0.5-magnitude bins of M_r), the script reads the 28 V/V_max-weighted counts and their errors from those paths (allowing
+for error bars clipped at the panel edges), normalizes each distribution to unit area, and records its provenance (the
+source, this script and its git revision, and a timestamp) as HDF5 attributes. It replaces an earlier hand digitization,
+which had collapsed errors, zeroed small counts and missing end bins in several distributions.
+
+```
+extractBaldry2004ColorDistributions.py [FILE] [--source TARBALL] [--check]
+```
+
+`FILE` defaults to the file under `$GALACTICUS_DATA_PATH`, which is rewritten in place. `TARBALL` is the arXiv source
+of the paper; it is downloaded if not given. With `--check` nothing is written: the script reports any difference
+between the stored and extracted distributions, and exits with status 1 if there is one. Requires `numpy` and `h5py`.
+
 ### `stellarYields/`
 
 Converters that turn published stellar nucleosynthesis yield tables into the XML

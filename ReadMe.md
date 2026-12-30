@@ -69,8 +69,10 @@ The tools are grouped by purpose into the directories below. Each directory's
 
 ### [`codeAudits/`](codeAudits/ReadMe.md) — code audits
 
+* `alignmentCheck.py` — Reports misaligned code in the changed parts of Galacticus Fortran files.
 * `classContractSweep.py` — Finds ways implementations of a `functionClass` disagree with each other or with their consumers.
 * `namingAudit.py` — Audits spelling and naming-convention consistency across the code base.
+* `auditReview/` — Opens every file changed in a worktree, which may be on another machine, in a new Emacs with the changes marked by `diff-hl`.
 * `auditLoop/` — A recurring, unattended audit: a Claude Code skill plus tools for prioritizing files, tracking findings and coverage, and gating runs on plan usage.
 
 ### [`maintenance/`](maintenance/ReadMe.md) — maintenance
@@ -96,6 +98,8 @@ The tools are grouped by purpose into the directories below. Each directory's
 * `convertCLUMPY.py` — Converts the CLUMPY AGN clumpy torus SED library into the orientation-averaged HDF5 tabulation Galacticus reads.
 * `digitizeMoffett2016EarlyTypeFraction.py` — Digitizes the GAMA spheroid-dominated number fraction of Moffett et al. (2016) into the dataset of the `morphologicalFractionGAMAMoffett2016` analysis.
 * `digitizeGunawardhana2013HalphaLuminosityFunctionSDSS.py` — Reads the SDSS Hα luminosity function of Gunawardhana et al. (2013) from its vector figure into the dataset of the `luminosityFunctionGunawardhana2013SDSS` analysis.
+* `binKormendyHo2013.py` — Computes the binned black hole-bulge mass relation of Kormendy & Ho (2013) used by the `blackHoleBulgeRelation` analysis.
+* `extractBaldry2004ColorDistributions.py` — Extracts the Baldry et al. (2004) u-r color distributions used by the `colorDistributionSDSS` analysis from the paper's PostScript figures.
 * `stellarYields/` — Converts published stellar yield tables into the XML formats Galacticus reads.
 
 ## License

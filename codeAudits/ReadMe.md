@@ -1,11 +1,50 @@
 # Code audits
 
 Static analyses of a Galacticus checkout which look for inconsistencies across the code base.
-Both are heuristic: their findings are meant to be reviewed, not applied blindly.
+All are heuristic: their findings are meant to be reviewed, not applied blindly.
 
 The [`auditLoop/`](auditLoop/ReadMe.md) directory holds the tooling for a recurring,
 unattended audit run by Claude Code: the `galacticus-audit` skill, file prioritization,
 finding and coverage tracking in a shared (Dropbox) state directory, and a usage gate.
+
+The [`auditReview/`](auditReview/ReadMe.md) directory holds `auditReview`, a command that
+opens every file changed in a git worktree, which may be on another machine, in a new Emacs
+with the changes marked.
+
+### `alignmentCheck.py`
+
+Reports places where a change to Galacticus Fortran source breaks its column layout, so that they
+can be fixed by hand before the change is handed over for review. It only reports, and never edits
+a file.
+
+```
+./alignmentCheck.py [--repo <dir>] [--base origin/master] [--all-rules] [--check] [<file> ...]
+```
+
+With no file, it checks the files that differ from the merge base of `--base` and `HEAD`,
+including uncommitted and untracked ones, and reports only blocks which contain a changed line.
+With files, it checks the whole of each. `--check` exits with status 1 if anything is reported. It
+needs only git and the Python standard library.
+
+The rules cover: the trailing `&` (and `&amp;` in embedded constructors) of a statement; the `::`,
+`, only :` and first comma of a run of `use` statements, and the `::` and first comma of a run of
+declarations; the arguments of adjacent one-line calls to the same procedure; the attributes of
+adjacent directives with the same tag; the symbols of a `use` statement not being sorted;
+documentation lines of more than 132 columns, and code lines of more than 220 (about what can be
+read on a monitor 1920 pixels wide); and ASCII math in comments. A run ends at a blank line or a
+comment.
+
+The rules were scored against the 181 `style(...)` commits merged between 19 November and 19
+December 2026. Of the blocks they flagged in the code before each commit, about 90% were then
+edited (not counting unsorted symbols and long code lines, which were added later), and those blocks held about half of the lines that the commits changed. Two more rules
+(spare space before `&`, and the `=` of adjacent assignments) flagged many blocks that were left
+alone, so they are applied only with `--all-rules`. A clean report does not mean that the code is
+fully aligned: columns that line up but are wider than they need to be, `%` and brackets within
+expressions, and how an expression is split into lines are not checked. Nor is padding inside
+`dimension(...)`, which depends on context: `dimension(:,:  )` beside a `dimension(:,:,:)` shows that
+the two arrays share their first two indices.
+
+Tests: `python3 -m pytest codeAudits/tests`.
 
 ### `classContractSweep.py`
 

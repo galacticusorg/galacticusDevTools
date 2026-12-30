@@ -78,6 +78,8 @@ def coverage_summary(root):
 CLOSED_STATUSES = ["merged", "rejected", "superseded"]
 HISTORY_LINE = re.compile(r"^- (\d{4}-\d\d-\d\d)\S* (.*)$")
 STATUS_CHANGE = re.compile(r'status: "?([a-z-]+)"? -> "?([a-z-]+)"?')
+# Before 2026-12-17, `auditState.py sync` recorded a PR found merged by its number without the old status.
+STATUS_SYNC_LEGACY = re.compile(r'^sync: status: "([a-z-]+)"(?:;|$)')
 
 
 def resolution(fields, body):
@@ -99,6 +101,9 @@ def resolution(fields, body):
         for change in STATUS_CHANGE.finditer(match.group(2)):
             if change.group(2) == status and change.group(1) != status:
                 closed = match.group(1)
+        legacy = STATUS_SYNC_LEGACY.match(match.group(2))
+        if legacy and legacy.group(1) == status:
+            closed = match.group(1)
     if closed:
         return closed, False
     return str(fields.get("created") or "")[:10] or None, True
@@ -228,6 +233,8 @@ th { color:var(--muted); font-weight:500; white-space:nowrap; cursor:pointer; us
 tbody tr { cursor:pointer; } tbody tr:hover td { background:color-mix(in srgb, var(--accent) 6%, transparent); }
 td.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 td.id { white-space:nowrap; font-weight:600; }
+/* Let long unbroken names in titles wrap, so that they do not push other columns out of view. */
+td.t { min-width:170px; overflow-wrap:anywhere; }
 td.q { color:var(--muted); font-size:12.5px; max-width:420px; }
 .sev { font-weight:600; white-space:nowrap; }
 .sev-critical { color:var(--sev-critical); } .sev-high { color:var(--sev-high); } .sev-medium { color:var(--sev-medium); }
@@ -356,7 +363,7 @@ function queueRows(ids, numbered) {
   return ids.map((id, i) => {
     const f = byId[id];
     return `<tr data-id="${esc(id)}">${numbered ? `<td class="n">${i + 1}</td>` : ""}<td class="id">${esc(id)}</td>` +
-      `<td>${title(f.title)}</td><td>${sev(f.severity)}</td><td>${esc(f.complexity_note || f.complexity || "—")}</td>` +
+      `<td>${sev(f.severity)}</td><td>${esc(f.category || "—")}</td><td class="t">${title(f.title)}</td><td>${esc(f.complexity_note || f.complexity || "—")}</td>` +
       `<td class="mono">${esc(f.branch || "—")}</td><td>${list(f.depends_on).map(esc).join(", ") || "—"}</td>` +
       `<td class="q">${esc(f.questions_for_andrew || "")}</td></tr>`;
   }).join("");
@@ -366,15 +373,15 @@ function renderQueue() {
     .sort((a, b) => (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9) || a.id.localeCompare(b.id)).map(f => f.id);
   const accepted = D.findings.filter(f => f.status === "accepted" || f.status === "pr-open")
     .sort((a, b) => (sevRank[a.severity] ?? 9) - (sevRank[b.severity] ?? 9) || a.id.localeCompare(b.id));
-  const head = numbered => `<thead><tr>${numbered ? "<th>#</th>" : ""}<th>Finding</th><th>Title</th><th>Severity</th><th>Complexity</th><th>Branch</th><th>Depends on</th><th>Questions</th></tr></thead>`;
+  const head = numbered => `<thead><tr>${numbered ? "<th>#</th>" : ""}<th>Finding</th><th>Severity</th><th>Category</th><th>Title</th><th>Complexity</th><th>Branch</th><th>Depends on</th><th>Questions</th></tr></thead>`;
   $("tab-queue").innerHTML =
     `<div class="panel"><h2>Ready for review <span class="sub">— easiest first, stacked branches after their parents (${D.queue.length})</span></h2>` +
     (D.queue.length ? `<div class="scroll"><table>${head(true)}<tbody>${queueRows(D.queue, true)}</tbody></table></div>` : '<div class="empty">Nothing waiting.</div>') + "</div>" +
     `<div class="panel"><h2>Parked: needs your decision <span class="sub">(${parked.length})</span></h2>` +
     (parked.length ? `<div class="scroll"><table>${head(false)}<tbody>${queueRows(parked, false)}</tbody></table></div>` : '<div class="empty">Nothing parked.</div>') + "</div>" +
     `<div class="panel"><h2>Accepted / PR open <span class="sub">(${accepted.length})</span></h2>` +
-    (accepted.length ? `<div class="scroll"><table><thead><tr><th>Finding</th><th>Title</th><th>Status</th><th>Severity</th><th>PR</th><th>Updated</th></tr></thead><tbody>` +
-      accepted.map(f => `<tr data-id="${esc(f.id)}"><td class="id">${esc(f.id)}</td><td>${title(f.title)}</td><td>${status(f.status)}</td><td>${sev(f.severity)}</td><td>${prLink(f.pr)}</td><td class="n">${esc(fmtDate(f.updated))}</td></tr>`).join("") +
+    (accepted.length ? `<div class="scroll"><table><thead><tr><th>Finding</th><th>Severity</th><th>Category</th><th>Title</th><th>Status</th><th>PR</th><th>Updated</th></tr></thead><tbody>` +
+      accepted.map(f => `<tr data-id="${esc(f.id)}"><td class="id">${esc(f.id)}</td><td>${sev(f.severity)}</td><td>${esc(f.category || "—")}</td><td class="t">${title(f.title)}</td><td>${status(f.status)}</td><td>${prLink(f.pr)}</td><td class="n">${esc(fmtDate(f.updated))}</td></tr>`).join("") +
       "</tbody></table></div>" : '<div class="empty">None.</div>') + "</div>";
 }
 
@@ -385,7 +392,7 @@ $("fSev").innerHTML = opt(D.severities, "any");
 $("fCat").innerHTML = opt(D.categories, "any");
 const sortState = {key:"id", dir:1};
 const COLS = [
-  ["id", "Finding"], ["title", "Title"], ["status", "Status"], ["severity", "Severity"], ["category", "Category"],
+  ["id", "Finding"], ["severity", "Severity"], ["category", "Category"], ["title", "Title"], ["status", "Status"],
   ["files", "Files"], ["pr", "PR"], ["updated", "Updated"],
 ];
 function sortKey(f, k) {
@@ -404,8 +411,8 @@ function renderAll() {
   rows.sort((a, b) => { const x = sortKey(a, sortState.key), y = sortKey(b, sortState.key); return (x < y ? -1 : x > y ? 1 : 0) * sortState.dir; });
   $("count").textContent = `${rows.length} of ${D.findings.length}`;
   $("all").innerHTML = `<thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}">${l}${sortState.key === k ? (sortState.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("")}</tr></thead><tbody>` +
-    rows.map(f => `<tr data-id="${esc(f.id)}"><td class="id">${esc(f.id)}</td><td>${title(f.title)}</td><td>${status(f.status)}</td>` +
-      `<td>${sev(f.severity)}</td><td>${esc(f.category || "—")}</td>` +
+    rows.map(f => `<tr data-id="${esc(f.id)}"><td class="id">${esc(f.id)}</td><td>${sev(f.severity)}</td><td>${esc(f.category || "—")}</td>` +
+      `<td class="t">${title(f.title)}</td><td>${status(f.status)}</td>` +
       `<td class="mono">${list(f.files).slice(0, 3).map(esc).join("<br>")}${list(f.files).length > 3 ? `<br>… ${list(f.files).length - 3} more` : ""}</td>` +
       `<td>${prLink(f.pr)}</td><td class="n">${esc(String(f.updated || "").slice(0, 10))}</td></tr>`).join("") + "</tbody>";
 }
