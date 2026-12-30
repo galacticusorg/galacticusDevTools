@@ -15,6 +15,7 @@ claims, and the generated review index.
     auditState.py backlog [--max N]
     auditState.py sync --repo R [--base origin/master] [--gh]
     auditState.py index
+    auditState.py conflicts [--dry-run]
 
 The state directory is `$AUDIT_STATE_DIR`, or `~/Dropbox/AI/audit`; `--state`
 overrides both. See ReadMe.md for the file formats.
@@ -30,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auditCommon as common  # noqa: E402
 
 # Fields always stored as strings, and fields always stored as lists (`key=a,b` or JSON).
-STRING_FIELDS = {"title", "branch", "base", "head", "found_by", "questions_for_andrew", "plan_id"}
+STRING_FIELDS = {"title", "branch", "base", "head", "found_by", "questions_for_andrew", "plan_id", "refiled_from"}
 LIST_FIELDS = {"files", "depends_on", "pr_files"}
 
 ENUMERATIONS = {
@@ -624,6 +625,117 @@ def command_index(arguments):
     print(os.path.join(root, "INDEX.md"))
 
 
+# ------------------------------------------------------------------ sync conflict copies
+#
+# Finding ids are allocated from the highest id on the local disk, so two machines that file
+# findings between syncs can take the same id. The sync then keeps one file and leaves the other
+# as a conflict copy, which nothing reads. `conflicts` (run after every state sync) recovers them.
+
+def same_finding(first, second):
+    """True if two versions of a finding file are edits of one finding, not two findings."""
+    if first.get("created") != second.get("created"):
+        return False
+    return first.get("title") == second.get("title") or first.get("files") == second.get("files")
+
+
+def history_lines(body):
+    return [line for line in body.split("\n") if line.startswith("- ")]
+
+
+def resolve_finding_conflict(root, copy, name, identifier, dry_run):
+    """Resolve one conflict copy of findings/<identifier>.md; return what was done."""
+    try:
+        with open(copy) as stream:
+            fields, body = common.parse_front_matter(stream.read())
+    except (OSError, ValueError) as error:
+        return "left for a hand merge: can not parse it ({})".format(error)
+    main = common.finding_path(root, identifier)
+    if not os.path.exists(main):
+        if not dry_run:
+            fields["id"] = identifier
+            common.save_finding(root, fields, add_history(body, "restored from the sync conflict copy " + name))
+            os.remove(copy)
+        return "restored as {} (there was no main file)".format(identifier)
+    main_fields, main_body = common.load_finding(root, identifier)
+    if same_finding(fields, main_fields):
+        missing = [line for line in history_lines(body) if line not in main_body]
+        if missing:
+            return "left for a hand merge: an older edit of {} whose history has lines the main file lacks:\n    {}" \
+                .format(identifier, "\n    ".join(missing))
+        if not dry_run:
+            os.remove(copy)
+        return "deleted: an older edit of {}, with nothing the main file lacks".format(identifier)
+    # A different finding that took the same id: re-file it under a new id, unless an earlier
+    # run already did (it was interrupted before the copy was deleted).
+    findings, _ = common.list_findings(root)
+    for other, _ in findings:
+        if other.get("refiled_from") == identifier and other.get("created") == fields.get("created") \
+                and other.get("title") == fields.get("title"):
+            if not dry_run:
+                os.remove(copy)
+            return "deleted: already re-filed as {}".format(other["id"])
+    warning = ""
+    if fields.get("branch"):
+        warning = " (check branch {}: its commits may cite {})".format(fields["branch"], identifier)
+    if dry_run:
+        return "would re-file as a new finding: a different finding from {}{}".format(identifier, warning)
+    fields = {key: value for key, value in fields.items() if key not in ("id", "updated")}
+    fields["refiled_from"] = identifier
+    new = common.create_finding_file(root, fields, add_history(
+        body, "re-filed from {}: another machine filed a different finding under that id before the state "
+              "synced, and this one was recovered from the sync conflict copy {}".format(identifier, name)))
+    common.save_finding(root, main_fields, add_history(
+        main_body, "note: id collision: a different finding also filed as {} was recovered from a sync conflict "
+                   "copy and re-filed as {}".format(identifier, new)))
+    os.remove(copy)
+    return "re-filed as {}: a different finding from {}{}".format(new, identifier, warning)
+
+
+def merge_lines(copy, main, dry_run):
+    """Append to an append-only file the lines that only its conflict copy has."""
+    with open(copy) as stream:
+        lines = stream.read().splitlines()
+    existing = set()
+    if os.path.exists(main):
+        with open(main) as stream:
+            existing = set(stream.read().splitlines())
+    missing = [line for line in lines if line and line not in existing]
+    if not dry_run:
+        for line in missing:
+            common.append_line(main, line)
+        os.remove(copy)
+    return "merged {} line(s) into the main file, and deleted".format(len(missing))
+
+
+def resolve_conflicts(root, dry_run=False):
+    """Resolve the sync conflict copies in the state directory; return (path, action) pairs.
+    Findings that took the same id on two machines are re-filed, copies of generated files
+    are deleted, and append-only logs are merged. Anything else is left for a hand merge."""
+    results = []
+    for directory, name, original in common.conflict_copies(root):
+        copy = os.path.join(root, directory, name)
+        main = os.path.join(root, directory, original)
+        relative = os.path.normpath(os.path.join(directory, name))
+        if directory == "findings" and common.FINDING_NAME.match(original):
+            action = resolve_finding_conflict(root, copy, name, original[:-3], dry_run)
+        elif directory == "." and original == "INDEX.md":
+            if not dry_run:
+                os.remove(copy)
+            action = "deleted (INDEX.md is generated)"
+        elif original.endswith(".jsonl"):
+            action = merge_lines(copy, main, dry_run)
+        else:
+            action = "left for a hand merge"
+        results.append((relative, action))
+    return results
+
+
+def command_conflicts(arguments):
+    root = common.state_dir(arguments.state)
+    for path, action in resolve_conflicts(root, arguments.dry_run):
+        print("{}: {}{}".format(path, "[dry run] " if arguments.dry_run else "", action))
+
+
 # ------------------------------------------------------------------ CLI
 
 def main(argv=None):
@@ -707,6 +819,10 @@ def main(argv=None):
     sync.set_defaults(function=command_sync)
 
     commands.add_parser("index").set_defaults(function=command_index)
+
+    conflicts = commands.add_parser("conflicts", help="resolve sync conflict copies (run after every state sync)")
+    conflicts.add_argument("--dry-run", action="store_true", help="report what would be done, and change nothing")
+    conflicts.set_defaults(function=command_conflicts)
 
     arguments = parser.parse_args(argv)
     arguments.function(arguments)

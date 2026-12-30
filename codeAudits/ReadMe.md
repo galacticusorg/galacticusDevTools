@@ -7,6 +7,10 @@ The [`auditLoop/`](auditLoop/ReadMe.md) directory holds the tooling for a recurr
 unattended audit run by Claude Code: the `galacticus-audit` skill, file prioritization,
 finding and coverage tracking in a shared (Dropbox) state directory, and a usage gate.
 
+The [`auditReview/`](auditReview/ReadMe.md) directory holds `auditReview`, a command that
+opens every file changed in a git worktree, which may be on another machine, in a new Emacs
+with the changes marked.
+
 ### `alignmentCheck.py`
 
 Reports places where a change to Galacticus Fortran source breaks its column layout, so that they

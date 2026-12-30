@@ -94,9 +94,20 @@ cd "$AUDIT_REPO" || { say "cannot cd to $AUDIT_REPO: not starting"; exit 1; }
 
 # On a machine without a Dropbox client, AUDIT_STATE_SYNC pushes and pulls the state
 # directory (e.g. rclone bisync). Pull first, so this run sees Andrew's latest edits.
+# After each sync, recover any sync conflict copies: two machines that file findings
+# between syncs can take the same id, and the sync keeps only one of the two files.
 sync_state() {
-    [ -n "$AUDIT_STATE_SYNC" ] || return 0
-    bash -c "$AUDIT_STATE_SYNC" > /dev/null 2>&1 || say "state sync failed ($1): run it by hand: $AUDIT_STATE_SYNC"
+    if [ -n "$AUDIT_STATE_SYNC" ]; then
+        bash -c "$AUDIT_STATE_SYNC" > /dev/null 2>&1 || say "state sync failed ($1): run it by hand: $AUDIT_STATE_SYNC"
+    fi
+    local resolved line
+    resolved=$("$AUDIT_PYTHON" "$tools/auditState.py" conflicts 2>&1) || say "conflict check failed ($1)"
+    [ -n "$resolved" ] || return 0
+    while IFS= read -r line; do say "conflict copy: $line"; done <<< "$resolved"
+    # Push the re-filed findings now, so other machines see them before they file more.
+    if [ -n "$AUDIT_STATE_SYNC" ]; then
+        bash -c "$AUDIT_STATE_SYNC" > /dev/null 2>&1 || say "state sync failed ($1, after the conflict check)"
+    fi
 }
 sync_state "before the run"
 

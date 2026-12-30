@@ -221,10 +221,26 @@ whether a file has changed since it was reviewed. The lenses are `bugs`, `thread
 `units`, `physics` and `docs`. The depth is `full` or `skim`.
 
 **Concurrency:** Each session writes only its own coverage and run files, and each finding
-is its own file, so Dropbox conflicts are rare. `auditState.py index` lists any conflicted
-copies it finds. Finding ids are allocated with an exclusive create, so they are unique on a
-machine. Two machines creating findings at the same moment could still collide, and that
-collision would show up as a conflicted copy.
+is its own file, so sync conflicts are rare. Finding ids are allocated with an exclusive
+create, so they are unique on a machine. But two machines that file findings between syncs
+can take the same id: the sync then keeps one file, and leaves the other as a conflict copy
+(`F-0123.md.dropbox-conflict1` from rclone, `F-0123 (… conflicted copy …).md` from the
+Dropbox client), which nothing else reads. `auditState.py conflicts` recovers them, and
+`runAudit.sh` and the skill run it after every state sync:
+
+- a copy that is a *different* finding is re-filed under a new id, keeping all its fields
+  (status, branch, …) and its history, with `refiled_from: F-0123`; both findings get a
+  history note. The main file keeps the id, whichever finding that is, so if the re-filed
+  one has a branch it reports it: its commits may cite the old id.
+- a copy that is an older edit of the *same* finding (same `created`, and the same title or
+  files) is deleted if the main file's history already has everything in it, and otherwise
+  left for a hand merge;
+- a copy of `INDEX.md` (generated) is deleted, and a copy of an append-only `.jsonl` log is
+  merged into it line by line;
+- anything else is left, and reported, for a hand merge.
+
+`--dry-run` shows what it would do. `auditState.py index` lists any conflict copies that
+remain.
 
 ## Dashboard
 

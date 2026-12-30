@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Review the changes in a git worktree, which may be on another machine, in a new Emacs.
+#
+# Opens each changed file (over ssh), with `diff-hl` marking changes since the branch left master. See ReadMe.md.
+# Andrew Benson, Claude (2026)
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: auditReview [-b BASE] [-l] HOST WORKTREE
+
+Open every file changed in a git worktree in a new Emacs, with changes marked by diff-hl.
+
+  HOST      where the worktree is: a name which ssh knows, or "local" for this machine
+  WORKTREE  an absolute path, or the name of a directory (e.g. F-0603) in one of the review directories on HOST
+
+  -b BASE   mark changes since this commit (default: where the branch left origin/master)
+  -l        only list the changes
+  -h        show this help
+
+Names are looked for in /scratch/$USER/auditReview and ~/Galacticus/auditReview on HOST. Set AUDIT_REVIEW_PATH, a
+colon-separated list of directories on HOST, to look elsewhere. Set AUDIT_REVIEW_EMACS to use an Emacs other than "emacs".
+EOF
+}
+
+base="" list=no
+while getopts "b:lh" option; do
+    case $option in
+        b) base=$OPTARG ;;
+        l) list=yes ;;
+        h) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+if [ $# -ne 2 ]; then usage >&2; exit 2; fi
+host=$1 worktree=$2
+emacs=${AUDIT_REVIEW_EMACS:-emacs}
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+# Run on HOST. Writes records which end with a null: the worktree, the base commit, the branch, the subject of the last commit,
+# then a status letter and a name for each changed file. Uncommitted changes count. Renames are shown as a deletion and an
+# addition, so that each record is of one file.
+remote=$(cat <<'EOF'
+set -euo pipefail
+worktree=$1 base=$2 path=${3:-/scratch/${USER:-$(id -un)}/auditReview:$HOME/Galacticus/auditReview}
+fail() { echo "auditReview: $*" >&2; exit 1; }
+case $worktree in
+    /*) directory=$worktree ;;
+    *)  directory=
+        IFS=: read -ra roots <<< "$path"
+        for root in "${roots[@]}"; do
+            if [ -d "$root/$worktree" ]; then directory=$root/$worktree; break; fi
+        done
+        [ -n "$directory" ] || fail "no directory $worktree in $path" ;;
+esac
+cd "$directory" 2> /dev/null || fail "can not open $directory"
+top=$(git rev-parse --show-toplevel) || fail "$directory is not in a git worktree"
+cd "$top"
+if [ -n "$base" ]; then
+    base=$(git rev-parse --verify --quiet "$base^{commit}") || fail "no such commit: $2"
+else
+    base=$(git merge-base origin/master HEAD) || fail "can not find where this branch left origin/master: use -b"
+fi
+printf '%s\0' "$top" "$base" "$(git rev-parse --abbrev-ref HEAD)" "$(git log -1 --format=%s)"
+git diff --name-status --no-renames -z "$base"
+git ls-files --others --exclude-standard -z | while IFS= read -r -d '' name; do printf '?\0%s\0' "$name"; done
+EOF
+)
+
+changes=$(mktemp "${TMPDIR:-/tmp}/auditReview.XXXXXX")
+trap 'rm -f "$changes"' EXIT
+path=${AUDIT_REVIEW_PATH:-}
+if [ "$host" = local ]; then
+    bash -s -- "$worktree" "$base" "$path" <<< "$remote" > "$changes"
+else
+    # shellcheck disable=SC2029
+    ssh -o LogLevel=ERROR "$host" "bash -s -- $(printf '%q ' "$worktree" "$base" "$path")" <<< "$remote" > "$changes"
+fi
+
+mapfile -d '' -t records < "$changes"
+count=$(((${#records[@]} - 4) / 2))
+echo "${records[2]}: $count changed file(s) in ${records[0]} since ${records[1]:0:10}"
+for ((i = 4; i < ${#records[@]}; i += 2)); do echo "  ${records[i]} ${records[i + 1]}"; done
+if [ $list = yes ] || [ $count -eq 0 ]; then exit 0; fi
+
+# If ssh is set up to share connections, have Emacs share them too, so that it need not log in again.
+shared=nil
+if [ "$host" != local ] && ssh -G "$host" | grep -qiE '^controlpath +[^ ]' && ! ssh -G "$host" | grep -qi '^controlpath none'; then
+    shared=t
+fi
+
+trap - EXIT   # Emacs deletes the list of changes once it has read it.
+arguments=(-l "$here/auditReview.el" --eval "(audit-review-start \"$host\" \"$changes\" $shared)")
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    setsid "$emacs" "${arguments[@]}" > /dev/null 2>&1 < /dev/null &
+else
+    exec "$emacs" -nw "${arguments[@]}"
+fi
