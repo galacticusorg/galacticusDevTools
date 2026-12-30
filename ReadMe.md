@@ -60,6 +60,7 @@ The tools are grouped by purpose into the directories below. Each directory's
 * `satelliteTidalHeatingRate.py` — Gnedin, Hernquist & Ostriker (1999) tidal heating rate, pointwise.
 * `satelliteTidalHeatingEvolution.py` — Tidal heating accumulated along a satellite orbit.
 * `satelliteHeatedProfile.py` — The response of a dark matter profile to tidal heating.
+* `kummer2018DecelerationFactor.py` — Kummer et al. (2018) SIDM deceleration factor for a velocity-dependent cross section.
 
 *Spectra and dust*
 
