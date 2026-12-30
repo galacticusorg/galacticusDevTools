@@ -250,10 +250,18 @@ state finding set F-NNNN branch=audit/F-NNNN-short-slug base=${base:0:10}
    change, say by how much in the body.
 3. Run `./scripts/aux/auditTestMarkers.py --check` and
    `python3 scripts/doc/extractContributors.py --check` when a test or marker changed.
-4. Commit: one commit per fix (a separate test commit is fine). The message says what was
+4. Run `$AUDIT_PYTHON $AUDIT_TOOLS/../alignmentCheck.py --repo "$wt" --base "$base"` and fix, by
+   hand, everything it reports in lines you wrote (for a stacked fix, give the parent branch as
+   the base). Leave a block that was already misaligned as it was, unless your change touches
+   its layout. Then read the changed code once for what the tool can't see: no wider columns
+   than needed, matching `%` and brackets in adjacent expressions, one term per line,
+   operator first, in long expressions, and `dimension(:,:  )` padded to match a neighboring
+   array only if the two share those indices. Don't realign or sort code that your change does
+   not touch: it adds noise to the diff. Do not run the formatters.
+5. Commit: one commit per fix (a separate test commit is fine). The message says what was
    wrong, the evidence, how it was verified, and that it was found and fixed by an
    unattended Claude Code audit run.
-5. `state finding set F-NNNN status=fix-staged head=<sha>`, then fill in `## Fix and tests`.
+6. `state finding set F-NNNN status=fix-staged head=<sha>`, then fill in `## Fix and tests`.
    Re-check `complexity` against the staged diff (`git diff --stat "$base"`, source lines,
    tests excluded) and the rubric in 3.4. The label was set before the fix existed, and it
    sets Andrew's review order. `state sync` flags a label that is too low for the diff.
@@ -274,6 +282,8 @@ notes, and move on. Always leave the worktree clean and detached:
 - where self-review says "go to the user" (a finding for the user, a point disputed twice,
   the round cap, a round with no change), set `status=parked` instead, record the open
   points under `questions_for_andrew`, and move on.
+
+If the review changed any Fortran, run the alignment check of 3.6 again before accepting.
 
 On `VERDICT: ACCEPT`, set `status=ready-for-review review_rounds=N head=<sha>` and add a
 summary to the `## Review` section: what the reviewer checked, and what was fixed or
